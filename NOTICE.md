@@ -17,7 +17,7 @@ notice that is a superset beats four that differ and cannot be told apart.
 Build-time and test-only dependencies are excluded: their code is not in
 the binary.
 
-Counted from 607 Rust crates and 90 npm packages.
+Counted from 608 Rust crates and 90 npm packages.
 
 ## Summary
 
@@ -43,7 +43,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | BSD-3-Clause OR MIT OR Apache-2.0 | 2 |  |
 | BSD-3-Clause/MIT | 1 |  |
 | CC0-1.0 | 1 |  |
-| CC0-1.0 OR MIT-0 OR Apache-2.0 | 1 |  |
+| CC0-1.0 OR MIT-0 OR Apache-2.0 | 2 |  |
 | CDLA-Permissive-2.0 | 1 |  |
 | ISC | 5 | 1 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |  |
@@ -61,9 +61,9 @@ Counted from 607 Rust crates and 90 npm packages.
 | Unlicense/MIT | 2 |  |
 | Zlib | 2 |  |
 | Zlib OR Apache-2.0 OR MIT | 21 |  |
-| **Total** | **607** | **90** |
+| **Total** | **608** | **90** |
 
-## Rust crates (607)
+## Rust crates (608)
 
 | Package | Version | Licence |
 | --- | --- | --- |
@@ -129,6 +129,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | cipher | 0.4.4 | MIT OR Apache-2.0 |
 | combine | 4.6.7 | MIT |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
+| constant_time_eq | 0.6.2 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | cookie | 0.18.1 | MIT OR Apache-2.0 |
 | core-foundation | 0.10.1 | MIT OR Apache-2.0 |
 | core-foundation | 0.9.4 | MIT OR Apache-2.0 |
@@ -665,7 +666,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | zerovec | 0.11.6 | Unicode-3.0 |
 | zerovec-derive | 0.11.3 | Unicode-3.0 |
 | zip | 4.6.1 | MIT |
-| zip | 9.4.1 | MIT |
+| zip | 9.9.0 | MIT |
 | zlib-rs | 0.6.8 | Zlib |
 | zmij | 1.0.23 | MIT |
 | zvariant | 4.2.0 | MIT |
@@ -1346,7 +1347,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### CC0-1.0
 
-_As distributed by dunce@1.0.5 (LICENSE)._
+_As distributed by constant_time_eq@0.6.2 (LICENSE-CC0)._
 
 ```
 Creative Commons Legal Code
