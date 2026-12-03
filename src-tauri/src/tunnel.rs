@@ -111,6 +111,10 @@ use serde::Serialize;
 /// `engine::*` (which prefixes `stackvo-` itself) is `tunnel-<project>`.
 pub const ID_PREFIX: &str = "tunnel-";
 
+/// The family every tunnel sidecar belongs to — and, by prefix, every guard
+/// too; see [`status_all`].
+pub const SIDECAR: crate::engine::Sidecar = crate::engine::Sidecar { prefix: ID_PREFIX };
+
 /// The label the sidecar carries its provider in.
 ///
 /// A label rather than the container name, which has to stay
@@ -464,7 +468,7 @@ pub fn provider(id: &str) -> Result<&'static Provider> {
 /// making somebody paste it again per project would be a chore with no
 /// question behind it.
 pub fn secret_name(provider: &str) -> String {
-    format!("tunnel-token:{provider}")
+    crate::secrets::scoped_entry("tunnel-token", provider)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -515,7 +519,7 @@ pub struct ProviderStatus {
 
 /// The engine-facing id of a project's sidecar.
 pub fn container_id(project: &str) -> String {
-    format!("{ID_PREFIX}{project}")
+    SIDECAR.id(project)
 }
 
 /// The port the project's own container serves HTTP on.
@@ -628,13 +632,9 @@ pub fn find_failure(log: &str) -> Option<String> {
 pub async fn status_all() -> Result<Vec<TunnelStatus>> {
     use futures_util::StreamExt;
 
-    let containers = crate::engine::stackvo_containers().await?;
     let mut out = Vec::new();
 
-    for (id, info) in containers {
-        let Some(project) = id.strip_prefix(ID_PREFIX) else {
-            continue;
-        };
+    for (id, project, info) in SIDECAR.containers().await? {
         // A guard's id begins with the tunnel prefix too, and its label is the
         // only thing that tells them apart for certain: a project genuinely
         // named `guard-shop` would otherwise appear here as a tunnel nobody
@@ -695,7 +695,7 @@ pub async fn status_all() -> Result<Vec<TunnelStatus>> {
         };
 
         out.push(TunnelStatus {
-            project: project.to_string(),
+            project,
             running: info.running,
             url,
             container: info.name,
@@ -802,7 +802,7 @@ pub fn run_args(provider: &Provider, plan: &Plan) -> Vec<String> {
         "run".into(),
         "-d".into(),
         "--name".into(),
-        format!("stackvo-{}", container_id(project)),
+        SIDECAR.container_name(project),
         "--network".into(),
         // Almost every provider dials out from the stack's network and reaches
         // the project by container name. Tailscale is the exception and it is

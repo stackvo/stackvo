@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The extra-directives editor, mounted.
@@ -24,29 +22,13 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { i18n } = await import('@/i18n');
 const ServerDirectivesPane = (await import('@/components/settings/ServerDirectivesPane.vue'))
   .default;
-
-const vuetify = createVuetify({ components, directives });
 
 async function render() {
   const host = document.createElement('div');
@@ -54,7 +36,7 @@ async function render() {
 
   const wrapper = mount(ServerDirectivesPane, {
     attachTo: host,
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions(),
   });
 
   await new Promise((resolve) => setTimeout(resolve, 0));

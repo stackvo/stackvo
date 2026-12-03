@@ -9,10 +9,15 @@
 //! Event names are preserved from Socket.io so the ported listeners keep
 //! working, with one deliberate change: the terminal events move from
 //! `terminal-*` to `terminal:*` for consistency.
+//!
+//! This file names no Tauri type. It is the vocabulary — operation ids, the
+//! payload shapes, the lifecycle phases — and code below the command layer
+//! reports through [`crate::progress::ProgressSink`]. The one sink that reaches
+//! a window, and the direct emit the entry band uses, live in
+//! [`crate::app_events`] beside `lib.rs`.
 
 use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::{AppHandle, Emitter};
 
 /// Monotonic within a process run. Enough to correlate an operation's events
 /// with the call that started it; not meant to be globally unique or durable.
@@ -21,63 +26,6 @@ static COUNTER: AtomicU64 = AtomicU64::new(1);
 pub fn next_operation_id(prefix: &str) -> String {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     format!("{prefix}-{n}")
-}
-
-/// Emit and swallow. A failed emit means the window is gone, which is not a
-/// reason to fail the operation that was reporting progress.
-pub fn emit<P: Serialize + Clone>(app: &AppHandle, event: &str, payload: P) {
-    let _ = app.emit(event, payload);
-}
-
-/// Where an operation's progress goes.
-///
-/// Operations were welded to `AppHandle`, which made every one of them
-/// unreachable from anything without a window — the MCP stdio server above
-/// all. The split is the observation that events were only ever *progress
-/// reporting*: `run_operation` awaits the process to completion and returns a
-/// `Result`, so a caller with no window loses nothing by dropping the
-/// play-by-play — it reads the outcome from the return value, exactly as an
-/// MCP client wants to.
-#[derive(Clone)]
-pub enum Sink {
-    /// The desktop window: progress reaches the webview as before.
-    App(AppHandle),
-    /// No window — the MCP server or a headless example. Progress is dropped;
-    /// the operation's `Result` is the report.
-    Headless,
-}
-
-impl Sink {
-    pub fn emit<P: Serialize + Clone>(&self, event: &str, payload: P) {
-        if let Sink::App(app) = self {
-            let _ = app.emit(event, payload);
-        }
-    }
-}
-
-/// The window sink, seen as the Tauri-free abstraction in [`crate::progress`].
-///
-/// This impl is the whole seam. Everything below `commands.rs` now asks for a
-/// `&dyn ProgressSink`, so it compiles without Tauri in scope and can be handed
-/// a `Recording` by a test — while the desktop app keeps handing it this, and
-/// the webview receives byte-identical payloads.
-///
-/// `to_value` in `progress::emit` and Tauri's own serialisation produce the same
-/// JSON for these payload structs, `#[serde(rename_all)]` and
-/// `skip_serializing_if` included — pinned by a test in `progress`, because "the
-/// same JSON" is exactly the kind of claim that is true until it is not.
-impl crate::progress::ProgressSink for Sink {
-    fn event(&self, name: &str, payload: serde_json::Value) {
-        if let Sink::App(app) = self {
-            let _ = app.emit(name, payload);
-        }
-    }
-}
-
-/// The window-backed sink, spelled as a helper so thirteen call sites read
-/// `&events::sink(app)` rather than each constructing the variant.
-pub fn sink(app: &AppHandle) -> Sink {
-    Sink::App(app.clone())
 }
 
 // ---------------------------------------------------------------- payloads

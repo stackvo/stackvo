@@ -19,6 +19,8 @@
 //! catch a rename; it cannot catch an addition, and an addition is what happens
 //! when somebody writes a command that relabels the tray.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -164,8 +166,7 @@ fn production_regions(src: &str) -> String {
 /// answering a question about the documentation.
 #[test]
 fn no_fifth_command_has_quietly_become_desktop_only() {
-    let source = read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands.rs"));
-    let source = production_regions(&source);
+    let source = production_regions(&common::commands_source());
     let code: String = source
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))

@@ -91,7 +91,7 @@ fn check(fixture: &str) -> Result<(), String> {
         false,
         stackvo_desktop_lib::config::DEFAULT_SERVER,
     )
-    .map_err(|e| format!("{fixture}: render failed: {e}"))?;
+    .map_err(|e| format!("{fixture}: render failed: {}", e.message))?;
     let theirs = std::fs::read_to_string(dir.join("Dockerfile"))
         .map_err(|e| format!("{fixture}: no reference Dockerfile: {e}"))?;
 

@@ -5,8 +5,8 @@
 //! — is a glance, not a page visit. The tray answers it without the app being
 //! in the foreground.
 
-use crate::commands::AppState;
 use crate::engine;
+use crate::state::AppState;
 use tauri::{
     image::Image,
     menu::{IconMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
@@ -126,8 +126,8 @@ static LAST: std::sync::Mutex<Option<Snapshot>> = std::sync::Mutex::new(None);
 
 fn last_snapshot() -> Snapshot {
     LAST.lock()
-        .ok()
-        .and_then(|s| s.clone())
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
         .unwrap_or(Snapshot {
             checking: true,
             ..Snapshot::default()
@@ -356,7 +356,7 @@ fn running_summary(locale: &str, running: usize, total: usize) -> String {
 /// a timer anyway, and a cache would need invalidating from the one place that
 /// changes the setting.
 pub fn locale() -> String {
-    crate::commands::preferred_locale()
+    crate::prefs::preferred_locale()
 }
 
 /// The menu, in the user's current language.
@@ -658,21 +658,18 @@ pub async fn refresh(app: AppHandle) {
         tr(&lang, "engineDown")
     } else {
         let state = app.state::<AppState>();
-        let root = {
-            let ws = state.workspace.lock().ok();
-            ws.and_then(|w| w.require_root().ok())
-        };
+        let root = { crate::state::recover(&state.workspace).require_root().ok() };
 
         match root {
             None => tr(&lang, "noWorkspace"),
-            Some(root) => match crate::commands::list_projects(&root).await {
+            Some(root) => match crate::inventory::list_projects(&root).await {
                 Ok(projects) => {
                     let running = projects.iter().filter(|p| p.running).count();
 
                     // Services count too: the number in the tray should match
                     // the one in the app's own status bar, and that is every
                     // container StackVo is running, not only the projects.
-                    let services = crate::commands::list_services(&root)
+                    let services = crate::inventory::list_services(&root)
                         .await
                         .map(|s| s.iter().filter(|s| s.running).count())
                         .unwrap_or(0);
@@ -700,9 +697,7 @@ pub async fn refresh(app: AppHandle) {
         }
     }
 
-    if let Ok(mut last) = LAST.lock() {
-        *last = Some(snapshot);
-    }
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(snapshot);
 }
 
 #[cfg(test)]

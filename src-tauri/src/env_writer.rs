@@ -155,7 +155,7 @@ fn write_patch(root: &Path, patch: &BTreeMap<String, String>, redirect: Redirect
     // Back up before the first modification so a bad patch is recoverable.
     let backup = root.join(".env.bak");
     if !backup.exists() {
-        std::fs::write(&backup, &original).map_err(|e| Error::io("writing .env.bak", e))?;
+        crate::atomic::write(&backup, &original)?;
     }
 
     // A half-written .env would be read by `docker compose --env-file` and fail

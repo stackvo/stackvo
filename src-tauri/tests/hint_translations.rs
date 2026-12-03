@@ -30,6 +30,8 @@
 //! so a narrow reader over exactly that block is enough, and it fails loudly
 //! rather than silently if the shape ever changes: `no_keys_parsed` below.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 fn repo_root() -> std::path::PathBuf {
@@ -244,15 +246,10 @@ fn the_turkish_locale_is_actually_translated() {
 /// `with_hint` is a translation being maintained for a message no user sees.
 #[test]
 fn every_hint_in_the_catalogue_is_actually_raised() {
-    let src = repo_root().join("src-tauri/src");
     let mut used = BTreeSet::new();
 
-    for entry in std::fs::read_dir(&src).expect("src/").flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "rs")
-            && path.file_name().is_some_and(|n| n != "hints.rs")
-        {
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
+    for (name, text) in common::modules() {
+        if name != "hints.rs" {
             for hint in stackvo_desktop_lib::hints::ALL {
                 // The constant's Rust name, which is what a call site writes.
                 let name = constant_name(hint.key);

@@ -202,10 +202,10 @@ pub fn sample() -> Model {
 /// Enter would stop something the person was not pointing at.
 pub async fn read(root: &Path, previous: Option<&Model>) -> Model {
     let engine = crate::engine::status().await;
-    let projects = crate::commands::list_projects(root)
+    let projects = crate::inventory::list_projects(root)
         .await
         .unwrap_or_default();
-    let services = crate::commands::list_services(root)
+    let services = crate::inventory::list_services(root)
         .await
         .unwrap_or_default();
 

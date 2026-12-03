@@ -26,6 +26,8 @@
 //! how the tray menu behaves under a screen reader. Those are the audit, and
 //! the audit is still owed.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
@@ -143,19 +145,8 @@ fn changing_language_renames_the_about_window_too() {
 /// title, which is exactly the thing a list of known windows cannot catch.
 #[test]
 fn no_window_is_built_without_a_title() {
-    let dir = repo_root().join("src-tauri/src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("src-tauri/src is readable")
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-        .collect();
-    files.sort();
-
     let mut unnamed = Vec::new();
-    for path in &files {
-        let text = std::fs::read_to_string(path).expect("a source file is readable");
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-
+    for (name, text) in &common::modules() {
         for (index, _) in text.match_indices("WebviewWindowBuilder::new(") {
             // The builder chain, to the `.build()` that ends it.
             let rest = &text[index..];

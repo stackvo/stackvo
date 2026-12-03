@@ -234,7 +234,7 @@ pub async fn run() -> Preflight {
     // came through it had them and no code path ever had to. A workspace this
     // app creates does not.
     let missing = match root {
-        Some(r) => crate::commands::missing_hosts_by_owner(r).await,
+        Some(r) => crate::hosts::missing_hosts_by_owner(r).await,
         None => Default::default(),
     };
     // Core first, so the two lines the whole thing is addressed through are
@@ -348,7 +348,7 @@ pub async fn fix(id: &str) -> Result<()> {
             // button in the UI writes. Repairing a requirement means making
             // that requirement true, not writing every line the file could
             // eventually want.
-            let missing = crate::commands::missing_hosts_by_owner(&root).await.core;
+            let missing = crate::hosts::missing_hosts_by_owner(&root).await.core;
             if missing.is_empty() {
                 return Ok(());
             }
@@ -415,7 +415,7 @@ mod tests {
     /// phpMyAdmin. Two names, and only those two.
     #[test]
     fn only_the_two_names_the_stack_is_addressed_through_hold_the_gate() {
-        use crate::commands::MissingHosts;
+        use crate::hosts::MissingHosts;
 
         // The shape of the decision, stated where it can be read: this mirrors
         // the match in `run`, which cannot be called here — it resolves the
@@ -485,7 +485,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            crate::commands::core_domains_for_test(&dir),
+            crate::hosts::core_domains(&dir),
             vec![
                 "example.test".to_string(),
                 "traefik.example.test".to_string()
@@ -540,14 +540,14 @@ mod tests {
 
         // Enabled, and never started: not an address anyone is missing.
         assert!(
-            crate::commands::service_domains_for_test(&env, &nothing, &nothing).is_empty(),
+            crate::hosts::service_domains_from(&env, &nothing, &nothing).is_empty(),
             "a service nobody has started is not a missing address"
         );
 
         // The core two are unconditional — they are what the stack answers on
         // before anything else exists.
         assert_eq!(
-            crate::commands::core_domains_for_test(&dir),
+            crate::hosts::core_domains(&dir),
             vec![
                 "example.test".to_string(),
                 "traefik.example.test".to_string()
@@ -560,7 +560,7 @@ mod tests {
         // a function that always returned nothing.
         let running = std::collections::HashSet::from(["phpmyadmin".to_string()]);
         assert_eq!(
-            crate::commands::service_domains_for_test(&env, &running, &nothing),
+            crate::hosts::service_domains_from(&env, &running, &nothing),
             vec!["phpmyadmin.example.test".to_string()]
         );
 
@@ -569,7 +569,7 @@ mod tests {
         // delete a stopped service's line as stale.
         let written = std::collections::HashSet::from(["rabbitmq.example.test".to_string()]);
         assert_eq!(
-            crate::commands::service_domains_for_test(&env, &nothing, &written),
+            crate::hosts::service_domains_from(&env, &nothing, &written),
             vec!["rabbitmq.example.test".to_string()]
         );
 

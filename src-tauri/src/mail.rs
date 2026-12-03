@@ -93,10 +93,12 @@ impl Kind {
         }
     }
 
-    /// Both default to 8025; Mailpit chose MailHog's port deliberately so it
-    /// could be dropped in.
+    /// Both default to the catcher's UI port in [`crate::config::SERVICE_PORTS`];
+    /// Mailpit chose MailHog's port deliberately so it could be dropped in.
     fn default_port(self) -> u16 {
-        8025
+        crate::config::service_ports(self.service())
+            .and_then(|s| s.ui_port)
+            .expect("both catchers are in config::SERVICE_PORTS")
     }
 
     fn list_path(self, limit: u32) -> String {
@@ -897,8 +899,7 @@ pub async fn save_attachment(root: &Path, id: &str, part_id: &str, path: &Path) 
         .bytes()
         .await
         .map_err(|e| Error::new(Code::IoError, format!("could not read the attachment: {e}")))?;
-    std::fs::write(path, &bytes)
-        .map_err(|e| Error::io(format!("writing {}", path.display()), e))?;
+    crate::atomic::write_bytes(path, &bytes)?;
     Ok(bytes.len() as u64)
 }
 

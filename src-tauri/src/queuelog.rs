@@ -252,7 +252,10 @@ pub async fn ingest(root: &Path, project: &str) -> usize {
     // because there is nothing older than it to replay.
     let Some(since) = cursor(root, project) else {
         let seed = all.last().map(|run| run.at).unwrap_or(0.0);
-        let _ = std::fs::write(cursor_path(root, project), seed.to_string());
+        let path = cursor_path(root, project);
+        if let Err(e) = crate::atomic::write(&path, &seed.to_string()) {
+            tracing::warn!(path = %path.display(), error = %e, "the queue log cursor was not seeded");
+        }
         return 0;
     };
 
@@ -290,7 +293,11 @@ pub async fn ingest(root: &Path, project: &str) -> usize {
         return 0;
     }
 
-    let _ = std::fs::write(cursor_path(root, project), newest.to_string());
+    // Not moved, the next poll appends these rows again.
+    let cursor = cursor_path(root, project);
+    if let Err(e) = crate::atomic::write(&cursor, &newest.to_string()) {
+        tracing::warn!(path = %cursor.display(), error = %e, "the queue log cursor was not advanced");
+    }
     runs.len()
 }
 

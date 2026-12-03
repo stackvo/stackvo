@@ -1,8 +1,8 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { useOperationsStore } from '@/stores/operations';
+import { useProjectActions } from '@/composables/useProjectActions';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
 /**
@@ -86,12 +86,14 @@ const emit = defineEmits(['done']);
 const { t } = useI18n();
 const ops = useOperationsStore();
 
-const REMEDIES = {
-  rebuild: { icon: 'mdi-hammer-wrench', run: (name) => api.projectBuild(name) },
-  recreate: { icon: 'mdi-autorenew', run: (name) => api.composeUpProject(name) },
-};
-
 const error = ref(null);
+
+const { act, build, recreate } = useProjectActions(error);
+
+const REMEDIES = {
+  rebuild: { icon: 'mdi-hammer-wrench', run: build },
+  recreate: { icon: 'mdi-autorenew', run: recreate },
+};
 
 /**
  * Busy on the *project*, not on this button.
@@ -102,20 +104,10 @@ const error = ref(null);
  */
 const running = computed(() => ops.isBusy(props.name));
 
-async function run() {
-  error.value = null;
-  // Set here rather than waiting for the operation's `start` event: the event
-  // arrives a round trip later, and a button that stays live for that long is
-  // a button somebody presses twice.
-  ops.markBusy(props.name, true);
-  try {
-    await REMEDIES[props.remedy].run(props.name);
-  } catch (e) {
-    error.value = e;
-    // Refused before it began, so no finished event is coming to clear it.
-    ops.markBusy(props.name, false);
-  }
-}
+// Busy is set before the call rather than on the operation's `start` event:
+// the event arrives a round trip later, and a button that stays live for that
+// long is a button somebody presses twice.
+const run = () => act(props.name, REMEDIES[props.remedy].run);
 
 watch(running, (now, was) => {
   if (was && !now) emit('done');

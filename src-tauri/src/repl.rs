@@ -566,10 +566,7 @@ pub async fn run(root: &Path, project: &str, runner: &str, code: &str) -> Result
     record(
         project,
         Snippet {
-            at: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or_default(),
+            at: crate::crash::now_secs() as u64,
             runner: runner.to_string(),
             code: code.to_string(),
         },
@@ -597,7 +594,7 @@ pub async fn run(root: &Path, project: &str, runner: &str, code: &str) -> Result
 /// deliberately looser, so the inner one is what normally fires and the pane
 /// can say which.
 async fn exec(argv: &[String]) -> Result<std::process::Output> {
-    let mut command = tokio::process::Command::new("docker");
+    let mut command = crate::engine::docker_command();
     command.args(argv);
     command.stdin(Stdio::null());
     command.stdout(Stdio::piped());

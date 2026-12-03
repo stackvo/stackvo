@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Debug section: Xdebug, its profiler, and the dumps the app catches.
@@ -26,33 +24,17 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { useXdebug } = await import('@/composables/useXdebug');
 const { useProfiler } = await import('@/composables/useProfiler');
-const { i18n } = await import('@/i18n');
 const XdebugPane = (await import('@/components/project/XdebugPane.vue')).default;
 const DumpsPane = (await import('@/components/project/DumpsPane.vue')).default;
 const ProfilerPane = (await import('@/components/project/ProfilerPane.vue')).default;
 const SpxPane = (await import('@/components/project/SpxPane.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
 const ref = (value) => ({ value });
 
 const PROFILES = [
@@ -173,7 +155,7 @@ describe('xdebug', () => {
         template:
           '<v-app><XdebugPane name="shop" runtime="php" @changed="$attrs.onSeen" /></v-app>',
       },
-      { attrs: { onSeen: vi.fn() }, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attrs: { onSeen: vi.fn() }, global: globalOptions({ pinia: true }) }
     );
     await vi.waitFor(() => expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true));
 
@@ -367,7 +349,7 @@ describe('the dumps pane', () => {
       },
       {
         attrs: { onApply },
-        global: { plugins: [createPinia(), vuetify, i18n] },
+        global: globalOptions({ pinia: true }),
       }
     );
 
@@ -394,7 +376,7 @@ describe('the IDE setup', () => {
         components: { XdebugPane },
         template: '<v-app><XdebugPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
   it('says out loud when nothing is listening on the debug port', async () => {
@@ -506,7 +488,7 @@ describe('the develop flag and the coverage mode', () => {
         components: { ProfilerPane },
         template: '<v-app><ProfilerPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
   /**
@@ -615,7 +597,7 @@ describe('acting on the Xdebug warnings', () => {
         components: { XdebugPane },
         template: '<v-app><XdebugPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
   it('offers the rebuild the warning asks for, and asks rather than doing it', async () => {
@@ -708,7 +690,7 @@ describe('the panes re-read when the operation finishes', () => {
         components: { XdebugPane },
         template: '<v-app><XdebugPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [pinia, vuetify, i18n] } }
+      { global: globalOptions({ pinia }) }
     );
     await vi.waitFor(() => expect(calls.some(([n]) => n === 'xdebugStatus')).toBe(true));
 
@@ -736,7 +718,7 @@ describe('the panes re-read when the operation finishes', () => {
         components: { ProfilerPane },
         template: '<v-app><ProfilerPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [pinia, vuetify, i18n] } }
+      { global: globalOptions({ pinia }) }
     );
     await vi.waitFor(() => expect(calls.some(([n]) => n === 'profilerStatus')).toBe(true));
 
@@ -774,7 +756,7 @@ describe('the panes re-read when the operation finishes', () => {
         components: { XdebugPane },
         template: '<v-app><XdebugPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
     await vi.waitFor(() => expect(wrapper.text()).toContain('Still switched on'));
 
@@ -873,7 +855,7 @@ describe('the mode buttons while an operation runs', () => {
         components: { ProfilerPane },
         template: '<v-app><ProfilerPane name="shop" runtime="php" /></v-app>',
       },
-      { global: { plugins: [pinia, vuetify, i18n] } }
+      { global: globalOptions({ pinia }) }
     );
     await vi.waitFor(() => expect(wrapper.text()).toContain('Coverage'));
 
@@ -913,7 +895,7 @@ describe('php-spx', () => {
         components: { SpxPane },
         template: '<v-app><SpxPane name="shop" runtime="php" @apply="$attrs.onApply" /></v-app>',
       },
-      { attrs: {}, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attrs: {}, global: globalOptions({ pinia: true }) }
     );
 
   it('offers the build and nothing else until there is one', async () => {
@@ -1214,7 +1196,7 @@ describe('php-spx', () => {
         components: { SpxPane },
         template: '<v-app><SpxPane name="shop" runtime="node" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
     await wrapper.vm.$nextTick();
 

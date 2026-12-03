@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
-import { stateColor, uptimeOf } from '@/composables/useSupervisors';
+import { bytes } from '@/lib/format';
+import { stateColor, uptimeOf, useSupervisorProcess } from '@/composables/useSupervisors';
+import { usePolling } from '@/composables/usePolling';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import SideSheet from '@/components/SideSheet.vue';
 
@@ -36,11 +37,24 @@ const { t } = useI18n();
 
 const open = ref(false);
 const tab = ref('detail');
-const row = ref(null);
-const detail = ref(null);
-const error = ref(null);
-const loading = ref(false);
-const busy = ref(null);
+const follow = ref(true);
+
+const {
+  row,
+  detail,
+  error,
+  loading,
+  busy,
+  lines,
+  logText,
+  logError,
+  logLoading,
+  logFile,
+  logOnStdout,
+  load,
+  control,
+  readLog,
+} = useSupervisorProcess(toRef(props, 'project'), { onChanged: () => emit('changed') });
 
 const SIGNAL_NAMES = ['HUP', 'INT', 'QUIT', 'USR1', 'USR2', 'TERM', 'KILL'];
 const signal = ref('HUP');
@@ -59,20 +73,6 @@ const SIGNALS = computed(() =>
   }))
 );
 
-async function load() {
-  if (!row.value) return;
-  loading.value = true;
-  try {
-    detail.value = await api.supervisorProcess(props.project, row.value.fullName);
-    error.value = null;
-  } catch (e) {
-    detail.value = null;
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
 /** Opened by the pane with the row it is showing, on either tab. */
 function show(process, initialTab = 'detail') {
   row.value = process;
@@ -89,7 +89,7 @@ watch(open, (isOpen) => {
   if (!isOpen) {
     row.value = null;
     detail.value = null;
-    stopFollowing();
+    follower.stop();
   }
 });
 
@@ -135,70 +135,18 @@ const resources = computed(() => {
   const r = detail.value?.resources;
   if (!r) return [];
   return [
-    { label: t('projectSupervisor.detail.memory'), value: `${(r.rssKb / 1024).toFixed(1)} MB` },
+    { label: t('projectSupervisor.detail.memory'), value: bytes(r.rssKb * 1024) },
     { label: t('projectSupervisor.detail.cpu'), value: `${r.cpuPercent} %` },
     { label: t('projectSupervisor.detail.cpuSeconds'), value: `${r.cpuSeconds} s` },
     { label: t('projectSupervisor.detail.threads'), value: String(r.threads) },
   ];
 });
 
-async function control(verb, sig) {
-  if (!row.value) return;
-  busy.value = verb;
-  error.value = null;
-  try {
-    await api.supervisorControl(props.project, 'process', verb, row.value.fullName, sig);
-    emit('changed');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-    await load();
-  }
-}
-
 // ------------------------------------------------------------------ the log
 
 const LINE_CHOICES = [200, 500, 2000];
-const lines = ref(500);
-const follow = ref(true);
-const logText = ref('');
-const logError = ref(null);
-const logLoading = ref(false);
-let followTimer = null;
 
-/**
- * Where the process writes, read out of the block the daemon runs with.
- *
- * The image's own two programs write to the container's stdout, and
- * supervisord cannot read a device back — `supervisorctl tail` on it answers
- * an error, not a log. Knowing that from the config means asking the right
- * thing: the container's own output, which is where those lines are.
- */
-const logFile = computed(
-  () => detail.value?.config.find((entry) => entry.key === 'stdout_logfile')?.value ?? null
-);
-const logOnStdout = computed(() => !!logFile.value && logFile.value.startsWith('/dev/'));
-
-async function readLog() {
-  if (!row.value) return;
-  logLoading.value = true;
-  try {
-    logText.value = logOnStdout.value
-      ? await api.supervisorStdout(props.project, lines.value)
-      : await api.supervisorLog(props.project, row.value.fullName, 'stdout', lines.value);
-    logError.value = null;
-  } catch (e) {
-    logError.value = e;
-  } finally {
-    logLoading.value = false;
-  }
-}
-
-function stopFollowing() {
-  clearInterval(followTimer);
-  followTimer = null;
-}
+const follower = usePolling(readLog, 3000);
 
 /**
  * Read when the tab is shown and the config is known, and every few seconds
@@ -208,14 +156,14 @@ function stopFollowing() {
 watch(
   () => [open.value, tab.value, detail.value, follow.value, lines.value],
   ([isOpen, which, known, keepFollowing]) => {
-    stopFollowing();
+    follower.stop();
     if (!isOpen || which !== 'logs' || !known) return;
+    // Direct, not `follower.tick()`: that would hand back a read still in
+    // flight for the previous line count.
     readLog();
-    if (keepFollowing) followTimer = setInterval(readLog, 3000);
+    if (keepFollowing) follower.start();
   }
 );
-
-onUnmounted(stopFollowing);
 </script>
 
 <template>

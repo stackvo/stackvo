@@ -1049,7 +1049,7 @@ pub async fn run(root: Option<&Path>) -> Doctor {
     // from projects alone, so the panel opened when something is wrong knew
     // about fewer broken domains than the page that is working fine.
     let hosts_missing = match root {
-        Some(root) => crate::commands::missing_hosts(root).await,
+        Some(root) => crate::hosts::missing_hosts(root).await,
         None => Vec::new(),
     };
 

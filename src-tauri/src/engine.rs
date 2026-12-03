@@ -110,12 +110,12 @@ fn classify(socket: &str) -> Platform {
 /// hashing the name ourselves, we scan the directory and match on the `Name`
 /// field — cheap (a handful of files) and immune to the hashing scheme changing.
 fn context_endpoint() -> Option<(String, String)> {
-    let current = std::fs::read_to_string(dirs::home_dir()?.join(".docker/config.json"))
+    let current = std::fs::read_to_string(crate::appdir::home()?.join(".docker/config.json"))
         .ok()
         .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         .and_then(|cfg| cfg.get("currentContext")?.as_str().map(str::to_string))?;
 
-    let meta_root = dirs::home_dir()?.join(".docker/contexts/meta");
+    let meta_root = crate::appdir::home()?.join(".docker/contexts/meta");
     for entry in std::fs::read_dir(meta_root).ok()? {
         let meta = entry.ok()?.path().join("meta.json");
         let Ok(raw) = std::fs::read_to_string(&meta) else {
@@ -163,7 +163,7 @@ fn well_known_sockets() -> Vec<PathBuf> {
     }
 
     #[allow(unreachable_code)]
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::appdir::home() {
         out.push(home.join(".docker/run/docker.sock")); // Docker Desktop
         out.push(home.join(".colima/default/docker.sock")); // Colima
         out.push(home.join(".orbstack/run/docker.sock")); // OrbStack
@@ -333,6 +333,17 @@ pub fn start() -> Result<()> {
         )
         .with_hint(crate::hints::START_DOCKER_MANUALLY)
     })
+}
+
+// ---------------------------------------------------------------- docker CLI
+
+/// The `docker` program, as `PATH` spells it.
+pub const DOCKER: &str = "docker";
+
+/// A `docker` CLI command, found through [`crate::tooling::resolve`] like
+/// every other host tool (the bare name when no managed copy exists).
+pub fn docker_command() -> tokio::process::Command {
+    tokio::process::Command::new(crate::tooling::resolve(DOCKER))
 }
 
 // ---------------------------------------------------------------- inventory
@@ -795,6 +806,52 @@ pub fn container_name(id: &str) -> String {
         id.to_string()
     } else {
         format!("{CONTAINER_PREFIX}{id}")
+    }
+}
+
+/// A family of per-project sidecars this app starts with `docker run`: every
+/// member's engine-facing id is `<prefix><rest>`, and its container is
+/// `stackvo-<prefix><rest>`.
+///
+/// Each owning module declares one as a const and builds its ids, names and
+/// listing from it, so the prefix is written once per family and the
+/// arithmetic once here. What `<rest>` is — a project, or a project and a kind
+/// — and how strictly it is parsed back stays with the owner.
+#[derive(Debug, Clone, Copy)]
+pub struct Sidecar {
+    /// `cron-`, `worker-`, … — the part after `stackvo-`.
+    pub prefix: &'static str,
+}
+
+impl Sidecar {
+    /// The engine-facing id, the form `engine::*` takes.
+    pub fn id(&self, rest: &str) -> String {
+        format!("{}{rest}", self.prefix)
+    }
+
+    /// The container's name on the engine: the id with `stackvo-` in front.
+    pub fn container_name(&self, rest: &str) -> String {
+        format!("{CONTAINER_PREFIX}{}", self.id(rest))
+    }
+
+    /// The part of an engine-facing id after this family's prefix, or `None`
+    /// when the id is not one of this family's. Possibly empty: whether that
+    /// is acceptable is the owner's question.
+    pub fn rest<'a>(&self, id: &'a str) -> Option<&'a str> {
+        id.strip_prefix(self.prefix)
+    }
+
+    /// Every container of this family the engine knows about, running or not,
+    /// as `(id, rest, info)`. Unordered — callers sort by what they show.
+    pub async fn containers(&self) -> Result<Vec<(String, String, ContainerInfo)>> {
+        Ok(stackvo_containers()
+            .await?
+            .into_iter()
+            .filter_map(|(id, info)| {
+                let rest = self.rest(&id)?.to_string();
+                Some((id, rest, info))
+            })
+            .collect())
     }
 }
 

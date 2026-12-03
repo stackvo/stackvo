@@ -25,6 +25,7 @@ import { readFileSync, readdirSync, existsSync, statSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkTypeFields } from './contract-fields.mjs';
+import { rustSources as rustSourcesOf } from './rust-sources.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONTRACTS = join(HERE, '..', 'contracts');
@@ -1002,10 +1003,7 @@ if (existsSync(jsApiPath)) {
 let typeSummary = { checked: 0, handBuilt: [] };
 
 if (existsSync(ipcPath)) {
-  const rustSources = collectSources(join(HERE, '..', 'src-tauri', 'src'), /\.rs$/).map((f) => ({
-    file: basename(f),
-    text: readFileSync(f, 'utf8'),
-  }));
+  const rustSources = rustSourcesOf(join(HERE, '..', 'src-tauri', 'src'));
   const {
     findings: typeFindings,
     checked,

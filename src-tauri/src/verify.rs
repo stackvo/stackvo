@@ -675,6 +675,87 @@ fn service_check(service: &str, instances: &Table, catalogue: &[String]) -> Chec
     }
 }
 
+/// Everything [`crate::verify::verify`] is handed, gathered once.
+///
+/// Shared by the command above and `stackvo verify`, so the terminal and the
+/// pane hold a project to the same lines. Through `list_projects` rather than
+/// reading the manifest here, because four of the facts this compares are
+/// computed there — built, stale, the domain, and whether the manifest
+/// validated at all — and a second derivation of any of them would be a second
+/// answer to the same question.
+///
+/// What is read here and nowhere else is small and local: the `.env` version
+/// list, `.stackvo/context.json` against what a regenerate would write,
+/// whether `.stackvo/xdebug.json` parses, and whether the document root is a
+/// directory. None of it touches the engine, so the report survives Docker
+/// being down — which is when somebody is reading it.
+pub async fn verify_project(root: &std::path::Path, name: &str) -> crate::error::Result<Report> {
+    let project = crate::inventory::list_projects(root)
+        .await?
+        .into_iter()
+        .find(|p| p.name == name)
+        .ok_or_else(|| crate::error::Error::not_found(format!("project {name}")))?;
+
+    let catalogue: Vec<String> = crate::contracts::env_schema()
+        .service_catalog()
+        .into_iter()
+        .map(|(id, _category)| id)
+        .collect();
+
+    let dir = std::path::Path::new(&project.path);
+
+    // A lock that will not parse is not silently ignored. Somebody wrote that
+    // file and is entitled to be told it is not being used — reading it as
+    // "no lock" would answer a weaker question than the one they asked and look
+    // identical on screen.
+    let lock = crate::lock::read(dir)?;
+
+    // The Laravel half of the same question, read from the project's own
+    // `composer.json`. Absent for a project that has none, which is most of
+    // them — a Go project has no opinion about PHP.
+    let platform = std::fs::read_to_string(dir.join("composer.json"))
+        .ok()
+        .map(|text| crate::verify::platform_of(&text));
+
+    // Empty when `.env` cannot be read, which switches the version check off
+    // rather than failing every version over a different problem.
+    let php_versions = crate::config::Env::load(root)
+        .map(|env| env.list("SUPPORTED_LANGUAGES_PHP_VERSIONS"))
+        .unwrap_or_default();
+
+    // What a regenerate would write, held against what is there. If it cannot
+    // be built there is nothing to hold the file against, and a finding
+    // invented from that would be about this call rather than the project.
+    let context = crate::agentctx::build(root, &project.manifest)
+        .map(|fresh| crate::agentctx::freshness(dir, &fresh))
+        .unwrap_or(crate::agentctx::Freshness::Current);
+
+    let document_root_exists = project
+        .manifest
+        .document_root
+        .as_deref()
+        .map(|sub| dir.join(sub).is_dir());
+
+    Ok(verify(
+        &Declared {
+            name: &project.name,
+            manifest: &project.manifest,
+            manifest_valid: project.manifest_valid,
+            built: project.built,
+            generated_stale: project.generated_stale,
+            domain_configured: project.domain_configured,
+            lock: lock.as_ref(),
+            platform: platform.as_ref(),
+            php_versions: &php_versions,
+            context,
+            xdebug_config_readable: crate::xdebug::config_file_readable(root, name),
+            document_root_exists,
+        },
+        &crate::instances::Table::load(root).unwrap_or_default(),
+        &catalogue,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

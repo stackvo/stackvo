@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import { createI18n } from 'vue-i18n';
 import en from '@/i18n/locales/en.js';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The review dialog in front of the app's only elevation prompt.
@@ -24,28 +22,12 @@ import en from '@/i18n/locales/en.js';
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          if (reply instanceof Error) return Promise.reject(reply);
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const HostsDialog = (await import('@/components/HostsDialog.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
 
 const PLAN = {
@@ -60,7 +42,7 @@ const PLAN = {
 function render(props) {
   return mount(HostsDialog, {
     props: { modelValue: true, add: ['shop.loc'], ...props },
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions({ i18n }),
     attachTo: document.body,
   });
 }

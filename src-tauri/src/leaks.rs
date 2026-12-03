@@ -502,9 +502,8 @@ pub async fn scan(root: &Path, dir: Option<&Path>) -> Report {
         return report;
     };
 
-    let Ok(out) = tokio::process::Command::new("git")
+    let Ok(out) = crate::git::command_async(dir)
         .args(["ls-files", "-z"])
-        .current_dir(dir)
         .output()
         .await
     else {
@@ -568,10 +567,9 @@ pub async fn scan(root: &Path, dir: Option<&Path>) -> Report {
 /// repository, and `-n 1` because the question is whether there is one, not how
 /// many.
 async fn ever_committed(dir: &Path, path: &str) -> bool {
-    tokio::process::Command::new("git")
+    crate::git::command_async(dir)
         .args(["log", "--all", "--format=%H", "-n", "1", "--"])
         .arg(path)
-        .current_dir(dir)
         .output()
         .await
         .map(|out| out.status.success() && !out.stdout.is_empty())
@@ -640,9 +638,8 @@ pub async fn untrack_env(dir: &Path) -> crate::error::Result<Untracked> {
     // `--ignore-unmatch` so a file that is already untracked is a success. The
     // caller pressed a button that says "untrack it"; it being untracked is
     // what they asked for.
-    let removed = tokio::process::Command::new("git")
+    let removed = crate::git::command_async(dir)
         .args(["rm", "--cached", "--ignore-unmatch", "--", ".env"])
-        .current_dir(dir)
         .output()
         .await
         .map_err(|e| crate::error::Error::io("running git rm --cached", e))?;
@@ -661,9 +658,8 @@ pub async fn untrack_env(dir: &Path) -> crate::error::Result<Untracked> {
     // Asked, not parsed: `.gitignore`, `.git/info/exclude` and a global
     // excludes file all take part, and this app is not the authority on any of
     // them. `check-ignore` exits 0 when the path is ignored.
-    let ignored = tokio::process::Command::new("git")
+    let ignored = crate::git::command_async(dir)
         .args(["check-ignore", "-q", "--", ".env"])
-        .current_dir(dir)
         .status()
         .await
         .map(|status| status.success())
@@ -682,8 +678,7 @@ pub async fn untrack_env(dir: &Path) -> crate::error::Result<Untracked> {
         };
         let addition =
             format!("{separator}\n# Added by StackVo: this file holds credentials.\n.env\n");
-        std::fs::write(&file, format!("{existing}{addition}"))
-            .map_err(|e| crate::error::Error::io(format!("writing {}", file.display()), e))?;
+        crate::atomic::write(&file, &format!("{existing}{addition}"))?;
         out.ignored = true;
         out.gitignore_written = true;
         out.needs_commit = true;
@@ -695,9 +690,7 @@ pub async fn untrack_env(dir: &Path) -> crate::error::Result<Untracked> {
         if let Ok(text) = std::fs::read_to_string(&env) {
             let keys = example_from(&text);
             if !keys.is_empty() {
-                std::fs::write(&example, keys.join("\n") + "\n").map_err(|e| {
-                    crate::error::Error::io(format!("writing {}", example.display()), e)
-                })?;
+                crate::atomic::write(&example, &(keys.join("\n") + "\n"))?;
                 out.example_keys = keys.iter().filter(|l| l.ends_with('=')).count();
                 out.example_written = Some(example.display().to_string());
                 out.needs_commit = true;

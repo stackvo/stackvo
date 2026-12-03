@@ -5,7 +5,7 @@ import { useWorktrees } from '@/composables/useWorktrees';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 import { useCopyTick } from '@/composables/useCopyTick';
-import { api } from '@/lib/ipc';
+import { date } from '@/lib/format';
 
 /**
  * N — a branch with an environment of its own.
@@ -39,32 +39,6 @@ const emit = defineEmits(['changed', 'removed']);
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-/**
- * F-3 — what a branch's own hostname breaks.
- *
- * Sanctum ties a session to a list of hostnames and Passport keeps its signing
- * key in a gitignored file, so a branch environment signs people out with a 419
- * and answers token requests with a stack trace — and nothing said why. The
- * backend reports both; the only button here is the one that cannot be a
- * variable, because a missing key is a file.
- */
-const keying = ref(false);
-const keyed = ref(null);
-
-async function passportKeys() {
-  keying.value = true;
-  keyed.value = null;
-  try {
-    await api.worktreePassportKeys(props.name);
-    keyed.value = true;
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    keying.value = false;
-  }
-}
-
 const {
   support,
   plan,
@@ -84,6 +58,9 @@ const {
   create,
   remove,
   saveEnv,
+  keying,
+  keyed,
+  passportKeys,
 } = useWorktrees(computed(() => props.name));
 
 // ---------------------------------------------------------------- creating
@@ -341,7 +318,7 @@ watch(
       <div v-if="record.expiresAt" class="field">
         <span class="field-key">{{ t('worktree.expiresAt') }}</span>
         <span class="field-val field-mono">
-          {{ new Date(record.expiresAt).toLocaleString() }}
+          {{ date(record.expiresAt) }}
           <template v-if="support?.expired"> — {{ t('worktree.expired') }}</template>
         </span>
       </div>
@@ -682,9 +659,7 @@ watch(
 
           <div v-if="plan.expiresAt" class="field">
             <span class="field-key">{{ t('worktree.expiresAt') }}</span>
-            <span class="field-val field-mono">{{
-              new Date(plan.expiresAt).toLocaleString()
-            }}</span>
+            <span class="field-val field-mono">{{ date(plan.expiresAt) }}</span>
           </div>
 
           <v-alert

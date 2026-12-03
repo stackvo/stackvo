@@ -56,11 +56,15 @@
 //! clone gets the schedule; a malformed entry is a manifest warning and the
 //! other jobs still run.
 
+use crate::error::{Code, Error, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Sidecar containers are `stackvo-cron-<project>`.
 pub const ID_PREFIX: &str = "cron-";
+
+/// The family every cron sidecar belongs to.
+pub const SIDECAR: crate::engine::Sidecar = crate::engine::Sidecar { prefix: ID_PREFIX };
 
 /// Where the generated schedule is mounted inside the sidecar.
 pub const SCHEDULE_DIR: &str = "/stackvo/schedule";
@@ -164,13 +168,13 @@ const FIELDS: [(&str, u32, u32); 5] = [
 /// `@daily` macros are deliberately absent: every one of them is a second
 /// spelling of something already expressible, and a second spelling is a second
 /// thing the matcher has to agree with.
-pub fn parse_expression(expression: &str) -> Result<(), String> {
+pub fn parse_expression(expression: &str) -> Result<()> {
     let fields: Vec<&str> = expression.split_whitespace().collect();
     if fields.len() != 5 {
-        return Err(format!(
+        return Err(invalid(format!(
             "a cron expression has five fields, and this has {}: `{expression}`",
             fields.len()
-        ));
+        )));
     }
 
     for (field, (name, lo, hi)) in fields.iter().zip(FIELDS) {
@@ -181,14 +185,19 @@ pub fn parse_expression(expression: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_part(part: &str, name: &str, lo: u32, hi: u32) -> Result<(), String> {
+/// A schedule the user typed that cannot be accepted, in the words they see.
+fn invalid(message: impl Into<String>) -> Error {
+    Error::new(Code::InvalidInput, message)
+}
+
+fn check_part(part: &str, name: &str, lo: u32, hi: u32) -> Result<()> {
     let (range, step) = match part.split_once('/') {
         Some((range, step)) => {
             let step: u32 = step
                 .parse()
-                .map_err(|_| format!("`{step}` is not a step for the {name} field"))?;
+                .map_err(|_| invalid(format!("`{step}` is not a step for the {name} field")))?;
             if step == 0 {
-                return Err(format!("a step of 0 never comes round: `{part}`"));
+                return Err(invalid(format!("a step of 0 never comes round: `{part}`")));
             }
             (range, Some(step))
         }
@@ -205,32 +214,32 @@ fn check_part(part: &str, name: &str, lo: u32, hi: u32) -> Result<(), String> {
         // and others reject. Rejected here rather than guessed at: the writer
         // meant one of them and this way they get to say which.
         if step.is_some() {
-            return Err(format!(
+            return Err(invalid(format!(
                 "`{part}` is ambiguous — write the range you mean, as in `{value}-{hi}/{}`",
                 step.unwrap_or(1)
-            ));
+            )));
         }
         Some((value, value))
     };
 
     if let Some((from, to)) = bounds {
         if from > to {
-            return Err(format!(
+            return Err(invalid(format!(
                 "`{range}` runs backwards in the {name} field: {from} is after {to}"
-            ));
+            )));
         }
     }
     Ok(())
 }
 
-fn number(text: &str, name: &str, lo: u32, hi: u32) -> Result<u32, String> {
+fn number(text: &str, name: &str, lo: u32, hi: u32) -> Result<u32> {
     let value: u32 = text
         .parse()
-        .map_err(|_| format!("`{text}` is not a number in the {name} field"))?;
+        .map_err(|_| invalid(format!("`{text}` is not a number in the {name} field")))?;
     if value < lo || value > hi {
-        return Err(format!(
+        return Err(invalid(format!(
             "{value} is outside the {name} field, which is {lo}–{hi}"
-        ));
+        )));
     }
     Ok(value)
 }
@@ -290,8 +299,11 @@ pub fn parse(json: &serde_json::Value) -> (Vec<Job>, Vec<Problem>) {
                 continue;
             }
         };
-        if let Err(message) = parse_expression(&cron) {
-            problems.push(Problem { path, message });
+        if let Err(e) = parse_expression(&cron) {
+            problems.push(Problem {
+                path,
+                message: e.message,
+            });
             continue;
         }
 
@@ -367,23 +379,23 @@ pub fn parse(json: &serde_json::Value) -> (Vec<Job>, Vec<Problem>) {
 /// somebody else wrote. A schedule arriving from this app's own form is a
 /// different situation: the reader is here, and silently dropping the job they
 /// just typed would be the worst of both.
-pub fn validate(jobs: &[Job]) -> Result<(), String> {
+pub fn validate(jobs: &[Job]) -> Result<()> {
     let mut seen: Vec<String> = Vec::new();
     for job in jobs {
         if job.label.trim().is_empty() {
-            return Err("a job needs a label, which is what names its log".into());
+            return Err(invalid("a job needs a label, which is what names its log"));
         }
         if job.exec.is_empty() || job.exec.iter().any(|a| a.is_empty()) {
-            return Err(format!("`{}` needs a command to run", job.label));
+            return Err(invalid(format!("`{}` needs a command to run", job.label)));
         }
         parse_expression(&job.cron)?;
 
         let id = slug(&job.label);
         if seen.contains(&id) {
-            return Err(format!(
+            return Err(invalid(format!(
                 "two jobs are both called `{}`, and they would share the log `{id}.log`",
                 job.label
-            ));
+            )));
         }
         seen.push(id);
     }
@@ -394,12 +406,13 @@ pub fn validate(jobs: &[Job]) -> Result<(), String> {
 
 /// The engine-facing id of one project's cron sidecar.
 pub fn container_id(project: &str) -> String {
-    format!("{ID_PREFIX}{project}")
+    SIDECAR.id(project)
 }
 
 /// `cron-<project>` back into the project name.
 pub fn parse_id(id: &str) -> Option<String> {
-    id.strip_prefix(ID_PREFIX)
+    SIDECAR
+        .rest(id)
         .filter(|rest| !rest.is_empty())
         .map(str::to_string)
 }
@@ -455,7 +468,7 @@ pub fn run_args(
         "run",
         "-d",
         "--name",
-        &format!("stackvo-{}", container_id(project)),
+        &SIDECAR.container_name(project),
         "--network",
         network,
         "--restart",
@@ -753,34 +766,34 @@ pub fn state_dir(root: &Path, project: &str) -> std::path::PathBuf {
 /// The old directory is removed rather than merged: a job that was deleted has
 /// to stop firing, and merging would leave its `.cron` file behind to fire
 /// forever.
-pub fn write_schedule(root: &Path, project: &str, jobs: &[Job]) -> crate::error::Result<()> {
+pub fn write_schedule(root: &Path, project: &str, jobs: &[Job]) -> Result<()> {
     let target = schedule_dir(root, project);
     let staging = target.with_extension("writing");
 
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(staging.join("jobs"))
-        .map_err(|e| crate::error::Error::io(format!("creating {}", staging.display()), e))?;
+        .map_err(|e| Error::io(format!("creating {}", staging.display()), e))?;
 
     for (name, contents) in schedule_files(jobs) {
         let path = staging.join(&name);
         std::fs::write(&path, contents)
-            .map_err(|e| crate::error::Error::io(format!("writing {}", path.display()), e))?;
+            .map_err(|e| Error::io(format!("writing {}", path.display()), e))?;
     }
 
     let _ = std::fs::remove_dir_all(&target);
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| crate::error::Error::io(format!("creating {}", parent.display()), e))?;
+            .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
     }
     std::fs::rename(&staging, &target)
-        .map_err(|e| crate::error::Error::io(format!("moving {}", target.display()), e))?;
+        .map_err(|e| Error::io(format!("moving {}", target.display()), e))?;
 
     // The sidecar writes here, and it starts with the directory already
     // present: a bind mount of a path that does not exist is created by the
     // engine as a root-owned directory, and the container is not root.
     let state = state_dir(root, project);
     std::fs::create_dir_all(&state)
-        .map_err(|e| crate::error::Error::io(format!("creating {}", state.display()), e))?;
+        .map_err(|e| Error::io(format!("creating {}", state.display()), e))?;
 
     Ok(())
 }

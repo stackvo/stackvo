@@ -563,7 +563,7 @@ fn the_services_page_lists_instances_once_the_table_exists() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(stackvo_desktop_lib::commands::list_services(&root))
+        .block_on(stackvo_desktop_lib::inventory::list_services(&root))
         .expect("the services list");
 
     let ids: Vec<&str> = rows.iter().map(|s| s.id.as_str()).collect();
@@ -610,7 +610,7 @@ fn a_workspace_with_no_table_still_lists_the_env_catalogue() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(stackvo_desktop_lib::commands::list_services(&root))
+        .block_on(stackvo_desktop_lib::inventory::list_services(&root))
         .expect("the services list");
 
     assert!(

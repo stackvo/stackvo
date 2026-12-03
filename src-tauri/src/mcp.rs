@@ -1072,8 +1072,8 @@ pub async fn handle(request: &Value, grant: &crate::grant::Grant) -> Option<Valu
 /// actually has.
 fn in_scope(
     grant: &crate::grant::Grant,
-    projects: Vec<crate::commands::Project>,
-) -> Vec<crate::commands::Project> {
+    projects: Vec<crate::inventory::Project>,
+) -> Vec<crate::inventory::Project> {
     if !grant.is_scoped() {
         return projects;
     }
@@ -1115,7 +1115,7 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
             let engine = crate::engine::status().await;
             let projects = in_scope(
                 grant,
-                crate::commands::list_projects(&root)
+                crate::inventory::list_projects(&root)
                     .await
                     .unwrap_or_default(),
             );
@@ -1138,14 +1138,14 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
 
         "stackvo_projects" => Ok(json!(in_scope(
             grant,
-            crate::commands::list_projects(&root).await?
+            crate::inventory::list_projects(&root).await?
         ))),
 
         "stackvo_project" => {
             let name = string("name")
                 .ok_or_else(|| Error::new(Code::InvalidInput, "`name` is required"))?;
 
-            let projects = crate::commands::list_projects(&root).await?;
+            let projects = crate::inventory::list_projects(&root).await?;
             let project = projects
                 .into_iter()
                 .find(|p| p.name == name)
@@ -1202,7 +1202,7 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
                 string("key").ok_or_else(|| Error::new(Code::InvalidInput, "`key` is required"))?;
             known_project(&root, &project).await?;
             Ok(json!(
-                crate::commands::explain_request(
+                crate::explain::explain_request(
                     &root,
                     &project,
                     &key,
@@ -1217,7 +1217,7 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
                 .ok_or_else(|| Error::new(Code::InvalidInput, "`project` is required"))?;
             known_project(&root, &project).await?;
             Ok(json!(
-                crate::commands::build_timeline(&root, &project, string("service").as_deref())
+                crate::timeline::build_timeline(&root, &project, string("service").as_deref())
                     .await?
             ))
         }
@@ -1243,7 +1243,7 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
             Ok(json!(crate::ide::status(&root, &name).await?))
         }
 
-        "stackvo_services" => Ok(json!(crate::commands::list_services(&root).await?)),
+        "stackvo_services" => Ok(json!(crate::inventory::list_services(&root).await?)),
 
         "stackvo_logs" => {
             use futures_util::StreamExt;
@@ -1378,7 +1378,7 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
         }
 
         "stackvo_hosts" => {
-            let wanted = crate::commands::wanted_domains(&root).await;
+            let wanted = crate::hosts::wanted_domains(&root).await;
             let (_, managed) = crate::hosts::mapped_domains();
 
             // Only StackVo's own block is reported stale. A line somebody added
@@ -1495,99 +1495,66 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
         // is what an MCP client wants anyway. `run_operation` awaits the
         // process to completion, so a reply here means the work is done, not
         // merely started.
-        "stackvo_project_start" => {
-            let name = string("name")
+        "stackvo_project_start" | "stackvo_project_stop" | "stackvo_project_restart" => {
+            let project = string("name")
                 .ok_or_else(|| Error::new(Code::InvalidInput, "`name` is required"))?;
             // Named before the engine is asked, so a misspelt project reads as
             // "no such project" rather than as "no such container" — which is
             // what a project that exists and has never been built says, and is
             // a different problem with a different fix.
-            known_project(&root, &name).await?;
-            crate::engine::start_container(&name).await?;
-            Ok(json!({ "project": name, "running": true }))
-        }
+            known_project(&root, &project).await?;
 
-        "stackvo_project_stop" => {
-            let name = string("name")
-                .ok_or_else(|| Error::new(Code::InvalidInput, "`name` is required"))?;
-            known_project(&root, &name).await?;
-            crate::engine::stop_container(&name).await?;
-            Ok(json!({ "project": name, "running": false }))
+            // The window's and the CLI's operation, not a container call of
+            // its own: the project's `pre-stop`/`post-start` hooks run, and a
+            // restart is a restart rather than a stop and a start.
+            let phase = match name {
+                "stackvo_project_start" => crate::events::START,
+                "stackvo_project_stop" => crate::events::STOP,
+                _ => crate::events::RESTART,
+            };
+            crate::ops::project_lifecycle(&crate::progress::Null, &root, &project, phase).await?;
+
+            Ok(match name {
+                "stackvo_project_start" => json!({ "project": project, "running": true }),
+                "stackvo_project_stop" => json!({ "project": project, "running": false }),
+                _ => json!({ "project": project, "running": true, "restarted": true }),
+            })
         }
 
         "stackvo_stack_up" => {
             let mode = string("mode").unwrap_or_else(|| "minimal".into());
-            let mut cmd_args = crate::runner::compose_base_args(&root);
-            cmd_args.extend(crate::runner::profile_args(&mode, &[])?);
-            cmd_args.extend([
-                "up".into(),
-                "-d".into(),
-                "--build".into(),
-                "--pull=missing".into(),
-                "--remove-orphans".into(),
-            ]);
-            run_headless("up", &mode, "docker", &cmd_args, &root).await?;
+            // No profiles: `custom` mode is refused here until the tool takes
+            // them. They are a choice made on the project page, not something
+            // the workspace says, so there is nothing to derive them from.
+            let operation_id = crate::events::next_operation_id("up");
+            crate::ops::stack_up(&crate::progress::Null, &root, &operation_id, &mode, &[]).await?;
             Ok(json!({ "mode": mode, "up": true }))
         }
 
         "stackvo_stack_down" => {
-            let mut cmd_args = crate::runner::compose_base_args(&root);
-            cmd_args.extend([
-                "--profile".into(),
-                "core".into(),
-                "--profile".into(),
-                "services".into(),
-                "--profile".into(),
-                "projects".into(),
-                "down".into(),
-            ]);
-            run_headless("down", "stack", "docker", &cmd_args, &root).await?;
+            let operation_id = crate::events::next_operation_id("down");
+            crate::ops::stack_down(&crate::progress::Null, &root, &operation_id).await?;
             Ok(json!({ "down": true }))
-        }
-
-        "stackvo_project_restart" => {
-            let name = string("name")
-                .ok_or_else(|| Error::new(Code::InvalidInput, "`name` is required"))?;
-            known_project(&root, &name).await?;
-            crate::engine::stop_container(&name).await?;
-            crate::engine::start_container(&name).await?;
-            Ok(json!({ "project": name, "running": true, "restarted": true }))
         }
 
         // ---- service instances ---------------------------------------------
         //
-        // `lifecycle` is the same function the window path calls; what differs
-        // is the sink. `progress::Null` is why it can be called at all from
-        // here — the split that made `AppHandle` stop being a parameter of the
-        // work is what put service control on this surface, and it is the gap
-        // every rival's MCP server filled a year before this one.
+        // The window's instance path, from the same function: the lookup in
+        // the instance table, and — for a start — creating the container when
+        // an enable never finished. What differs is the sink. `progress::Null`
+        // is why it can be called at all from here — the split that made
+        // `AppHandle` stop being a parameter of the work is what put service
+        // control on this surface.
         "stackvo_service_start" | "stackvo_service_stop" | "stackvo_service_restart" => {
             let id =
                 string("id").ok_or_else(|| Error::new(Code::InvalidInput, "`id` is required"))?;
-
-            // Looked up before anything is driven, so an unknown id is a clear
-            // "no such instance" rather than a compose error about a service
-            // that is not in the file.
-            let table = crate::instances::Table::load(&root)?;
-            let instance = table
-                .instances
-                .iter()
-                .find(|i| i.id == id)
-                .ok_or_else(|| Error::not_found(format!("instance {id}")))?;
-
-            if !instance.enabled {
-                return Err(Error::new(
-                    Code::InvalidInput,
-                    format!("{id} is switched off, so it has no container to control"),
-                ));
-            }
 
             let phase = match name {
                 "stackvo_service_start" => crate::events::START,
                 "stackvo_service_stop" => crate::events::STOP,
                 _ => crate::events::RESTART,
             };
-            crate::commands::lifecycle(&crate::progress::Null, "instance", &id, phase).await?;
+            crate::ops::instance_lifecycle(&crate::progress::Null, &root, &id, phase).await?;
 
             Ok(json!({
                 "instance": id,
@@ -1629,10 +1596,11 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
         }
 
         "stackvo_generate" => {
-            // The Rust writer directly — same renderer the app uses, no shell.
+            // The window's generate — same renderer, same lock — with nobody
+            // to narrate to.
             let scope = string("scope").unwrap_or_else(|| "all".into());
-            let report = crate::generator::write_generated(&root, &scope, |_| {})?;
-            Ok(report)
+            let operation_id = crate::events::next_operation_id("generate");
+            crate::ops::generate_run(&crate::progress::Null, &root, &operation_id, &scope).await
         }
 
         // Unreachable while the table and this match agree, which is what the
@@ -1651,7 +1619,7 @@ pub async fn call(name: &str, args: &Value, grant: &crate::grant::Grant) -> Resu
 /// several of the underlying readers answer a missing project with an empty
 /// result, which reads as a fact about the project rather than about the name.
 async fn known_project(root: &std::path::Path, name: &str) -> Result<()> {
-    let projects = crate::commands::list_projects(root).await?;
+    let projects = crate::inventory::list_projects(root).await?;
     if projects.iter().any(|p| p.name == name) {
         return Ok(());
     }
@@ -1671,7 +1639,7 @@ async fn known_service(root: &std::path::Path, id: &str) -> Result<()> {
     {
         return Ok(());
     }
-    if crate::commands::list_services(root)
+    if crate::inventory::list_services(root)
         .await
         .map(|services| services.iter().any(|s| s.id == id))
         .unwrap_or(false)
@@ -1679,36 +1647,6 @@ async fn known_service(root: &std::path::Path, id: &str) -> Result<()> {
         return Ok(());
     }
     Err(crate::error::Error::not_found(format!("service {id}")))
-}
-
-/// One headless operation: same runner, same argv the window path builds, no
-/// events. The operation id keeps log correlation working.
-async fn run_headless(
-    prefix: &str,
-    subject: &str,
-    program: &str,
-    args: &[String],
-    cwd: &std::path::Path,
-) -> Result<()> {
-    let operation_id = crate::events::next_operation_id(prefix);
-    // The Tauri-free sink, so this whole path names no Tauri type at all —
-    // `events::Sink::Headless` did the same job but dragged `AppHandle` into
-    // the signature it lives in.
-    crate::runner::run_operation(
-        &crate::progress::Null,
-        crate::runner::Operation {
-            operation_id: &operation_id,
-            subject,
-            // Names are still required by the struct; nothing receives them.
-            progress_event: "mcp:progress",
-            finished_event: "mcp:done",
-            program,
-            args,
-            cwd,
-            env: &[],
-        },
-    )
-    .await
 }
 
 #[cfg(test)]

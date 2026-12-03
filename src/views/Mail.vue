@@ -2,7 +2,9 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
-import { api } from '@/lib/ipc';
+import { bytes, date as formatDate } from '@/lib/format';
+import { useMailbox } from '@/composables/useMailbox';
+import { usePolling } from '@/composables/usePolling';
 import PageLayout from '@/components/PageLayout.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import MailRelayPane from '@/components/MailRelayPane.vue';
@@ -31,14 +33,11 @@ import PaneHeader from '@/components/PaneHeader.vue';
 const { t } = useI18n();
 const router = useRouter();
 
-const status = ref(null);
-const messages = ref([]);
-const selected = ref(null);
-const body = ref(null);
 const view = ref('preview');
 const error = ref(null);
-const loading = ref(false);
-const clearing = ref(false);
+// The list holds through a failed poll rather than emptying under the reader.
+const mailbox = useMailbox(error, { limit: 100, keepOnError: true });
+const { status, messages, selected, body, loading, clearing } = mailbox;
 const deleting = ref(false);
 const query = ref('');
 const searching = ref(false);
@@ -50,7 +49,8 @@ const linkChecking = ref(false);
 const activating = ref(false);
 
 const POLL_MS = 10_000;
-let timer = null;
+// Poll quietly: no spinner, no scroll jump — new rows simply appear.
+const poller = usePolling(() => load(), POLL_MS, { pauseHidden: true });
 
 const running = computed(() => !!status.value?.running);
 const catcher = computed(() => status.value?.service ?? 'mailpit');
@@ -61,25 +61,12 @@ const catcher = computed(() => status.value?.service ?? 'mailpit');
  * second, worse query language over a subset of the data.
  */
 async function load() {
-  loading.value = true;
-  try {
-    status.value = await api.mailStatus();
-    const q = query.value.trim();
-    messages.value = !status.value?.running
-      ? []
-      : q
-        ? await api.mailSearch(q, 100)
-        : await api.mailMessages(100);
-    error.value = null;
-    // The selection survives a poll unless its message was cleared under it.
-    if (selected.value && !messages.value.some((m) => m.id === selected.value)) {
-      selected.value = null;
-      body.value = null;
-    }
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
+  if (!(await mailbox.load(query.value))) return;
+  error.value = null;
+  // The selection survives a poll unless its message was cleared under it.
+  if (selected.value && !messages.value.some((m) => m.id === selected.value)) {
+    selected.value = null;
+    body.value = null;
   }
 }
 
@@ -96,8 +83,7 @@ async function activate() {
     if (id) {
       // Installed from the catalogue: switch that instance on, or just start it
       // when it is already marked on and only the container is down.
-      if (status.value?.enabled) await api.instanceStart(id);
-      else await api.instanceEnable(id);
+      await mailbox.switchOn(id);
     } else {
       // Nothing installed yet — the catalogue is where a catcher comes from.
       await router.push('/market');
@@ -116,12 +102,12 @@ async function open(id) {
   body.value = null;
   htmlCheck.value = null;
   linkCheck.value = null;
+  if (!(await mailbox.readMessage(id))) return;
+  view.value = body.value?.html ? 'preview' : 'text';
   try {
-    body.value = await api.mailMessage(id);
-    view.value = body.value?.html ? 'preview' : 'text';
     // Cheap and local, so it comes with the message: the compatibility report
     // is the reason a developer opens a catcher rather than a mail client.
-    if (body.value?.html) htmlCheck.value = await api.mailHtmlCheck(id);
+    if (body.value?.html) htmlCheck.value = await mailbox.htmlCheck(id);
   } catch (e) {
     error.value = e;
   }
@@ -139,7 +125,7 @@ async function runLinkCheck() {
   linkChecking.value = true;
   error.value = null;
   try {
-    linkCheck.value = await api.mailLinkCheck(current.value.id);
+    linkCheck.value = await mailbox.linkCheck(current.value.id);
   } catch (e) {
     error.value = e;
   } finally {
@@ -153,7 +139,7 @@ async function saveAttachment(attachment) {
     const { save } = await import('@tauri-apps/plugin-dialog');
     const path = await save({ defaultPath: attachment.fileName });
     if (!path) return;
-    await api.mailAttachmentSave(current.value.id, attachment.partId, path);
+    await mailbox.saveAttachment(current.value.id, attachment.partId, path);
   } catch (e) {
     error.value = e;
   }
@@ -170,33 +156,15 @@ function onSearch() {
   }, 300);
 }
 
-/** Bytes, in the unit a human would say. */
-function bytes(n) {
-  if (!n) return '';
-  const units = ['B', 'KB', 'MB'];
-  let value = n;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
-}
+/** An attachment's size; nothing when the server did not say. */
+const size = (n) => (n ? bytes(n) : '');
 
-async function clearAll() {
-  const { confirm } = await import('@tauri-apps/plugin-dialog');
-  if (!(await confirm(t('mail.confirmClear'), { title: t('mail.clear'), kind: 'warning' }))) return;
-  clearing.value = true;
-  try {
-    await api.mailClear();
+function clearAll() {
+  return mailbox.clear(() => {
     selected.value = null;
     body.value = null;
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    clearing.value = false;
-  }
+    return load();
+  });
 }
 
 const current = computed(() => messages.value.find((m) => m.id === selected.value) ?? null);
@@ -224,7 +192,7 @@ async function releaseCurrent() {
   released.value = false;
   error.value = null;
   try {
-    await api.mailRelease(
+    await mailbox.release(
       current.value.id,
       releaseTo.value
         .split(',')
@@ -249,7 +217,7 @@ async function deleteCurrent() {
   if (!current.value) return;
   deleting.value = true;
   try {
-    await api.mailDelete(current.value.id);
+    await mailbox.remove(current.value.id);
     selected.value = null;
     body.value = null;
     await load();
@@ -263,19 +231,15 @@ async function deleteCurrent() {
 /** The date the server sent, in the user's locale — or the raw string when it
  *  does not parse, which beats hiding a message's only timestamp. */
 function when(date) {
-  if (!date) return '';
-  const parsed = new Date(date);
-  return Number.isNaN(parsed.getTime()) ? date : parsed.toLocaleString();
+  return date ? formatDate(date) : '';
 }
 
 onMounted(() => {
   load();
-  timer = setInterval(() => {
-    // Poll quietly: no spinner, no scroll jump — new rows simply appear.
-    if (!document.hidden) load();
-  }, POLL_MS);
+  poller.start();
 });
-onUnmounted(() => clearInterval(timer));
+// A search still waiting on its debounce would load into a page that is gone.
+onUnmounted(() => clearTimeout(searchTimer));
 </script>
 
 <template>
@@ -580,7 +544,7 @@ onUnmounted(() => clearInterval(timer));
                     v-for="a in body?.attachments ?? []"
                     :key="a.partId"
                     :title="a.fileName"
-                    :subtitle="`${a.contentType} · ${bytes(a.size)}`"
+                    :subtitle="`${a.contentType} · ${size(a.size)}`"
                     prepend-icon="mdi-paperclip"
                   >
                     <template #append>

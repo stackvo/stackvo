@@ -1,8 +1,8 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { useCopyTick } from '@/composables/useCopyTick';
+import { useOAuth } from '@/composables/useOAuth';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 import { oauthNote } from '@/lib/catalogue-text';
@@ -27,20 +27,7 @@ const props = defineProps({
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const path = ref('/auth/callback');
-const result = ref(null);
-const error = ref(null);
-
-async function load() {
-  error.value = null;
-  try {
-    result.value = await api.oauthCallbacks(props.name, path.value);
-  } catch (e) {
-    // A refused path is the common case while typing one, so the previous
-    // answer stays on screen rather than blanking under the field.
-    error.value = e;
-  }
-}
+const { path, result, error, load } = useOAuth(toRef(props, 'name'));
 
 watch(() => [props.name, path.value], load, { immediate: true });
 </script>

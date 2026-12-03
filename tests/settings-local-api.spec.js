@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import { createI18n } from 'vue-i18n';
 import en from '../src/i18n/locales/en.js';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The loopback API pane.
@@ -24,23 +22,22 @@ const websurfaceStart = vi.fn();
 const websurfaceStatus = vi.fn();
 const websurfaceStop = vi.fn();
 
-vi.mock('@/lib/ipc', () => ({
-  api: {
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({
     websurfaceStart: (...a) => websurfaceStart(...a),
     websurfaceStatus: (...a) => websurfaceStatus(...a),
     websurfaceStop: (...a) => websurfaceStop(...a),
-  },
-}));
+  })
+);
 
 const LocalApiPane = (await import('../src/components/settings/LocalApiPane.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 async function open() {
-  const wrapper = mount(LocalApiPane, { global: { plugins: [vuetify, i18n] } });
+  const wrapper = mount(LocalApiPane, { global: globalOptions({ i18n }) });
   await flush();
   await wrapper.vm.$nextTick();
   return wrapper;

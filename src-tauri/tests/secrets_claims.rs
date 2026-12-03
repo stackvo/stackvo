@@ -15,6 +15,8 @@
 //!      not, and the sentence saying so is the difference between a partial win
 //!      and a false one.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
@@ -43,7 +45,12 @@ fn read_up(relative: &str) -> String {
 /// count as one, both of which were the scanner's failure and not the code's.
 /// So the test modules are removed where they occur and the rest is joined.
 fn production(relative: &str, first_line: &str) -> String {
-    let source = read(relative);
+    production_of(relative, &read(relative), first_line)
+}
+
+/// [`production`] over text already read — the command layer, which is one
+/// file or a directory of them and comes from `common::commands_source`.
+fn production_of(relative: &str, source: &str, first_line: &str) -> String {
     let start = source
         .find(first_line)
         .unwrap_or_else(|| panic!("{relative} no longer starts with `{first_line}`"));
@@ -79,7 +86,10 @@ fn production(relative: &str, first_line: &str) -> String {
 #[test]
 fn only_secret_restore_writes_a_password_back_to_the_file() {
     let sources = [
-        ("commands.rs", production("src/commands.rs", "use crate::")),
+        (
+            "commands",
+            production_of("src/commands", &common::commands_source(), "use crate::"),
+        ),
         (
             "env_writer.rs",
             production("src/env_writer.rs", "use crate::error::"),
@@ -150,9 +160,24 @@ fn the_generator_refuses_rather_than_rendering_a_hole() {
     };
     let body = &generator[render..];
 
+    // The question is asked in one named step, `refuse_unresolved_secrets`,
+    // which `render_generated` calls first. Both halves are held: the step
+    // asks the question, and the call comes before the first file.
+    let Some(step) = generator.find("fn refuse_unresolved_secrets") else {
+        panic!("refuse_unresolved_secrets moved; this gate is pointing at nothing");
+    };
+    let step_body = &generator[step..];
+    let step_end = step_body[1..]
+        .find("\nfn ")
+        .map_or(step_body.len(), |i| i + 1);
+    assert!(
+        step_body[..step_end].contains("unresolved_secrets()"),
+        "refuse_unresolved_secrets must ask whether every reference resolved"
+    );
+
     let check = body
-        .find("unresolved_secrets()")
-        .expect("render_generated must ask whether every reference resolved");
+        .find("refuse_unresolved_secrets(&env)?")
+        .expect("render_generated must refuse when a reference did not resolve");
     let renders = body
         .find("files.push")
         .expect("render_generated pushes files");

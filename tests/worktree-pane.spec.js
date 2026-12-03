@@ -1,10 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import WorktreePane from '@/components/project/WorktreePane.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * N — a branch with an environment of its own.
@@ -29,9 +26,7 @@ const api = vi.hoisted(() => ({
   worktreeEnvSet: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
-
-const vuetify = createVuetify({ components, directives });
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
 /** `router-link` is the only thing the pane needs from the router. */
 const RouterLink = { props: ['to'], template: '<a :href="to"><slot /></a>' };
@@ -39,7 +34,7 @@ const RouterLink = { props: ['to'], template: '<a :href="to"><slot /></a>' };
 const mountPane = (name = 'shop') =>
   mount(WorktreePane, {
     props: { name },
-    global: { plugins: [vuetify, i18n], stubs: { RouterLink } },
+    global: globalOptions({ stubs: { RouterLink } }),
   });
 
 /** A project that can have worktrees, and has one. */

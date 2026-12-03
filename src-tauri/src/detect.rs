@@ -289,7 +289,20 @@ pub const FRAMEWORKS: [&str; 23] = [
 /// Node app's PHP dependencies are not a web server.
 pub fn infer(print: &Fingerprint) -> Detected {
     let php_version = print.php_constraint.as_deref().and_then(first_version);
-    let node_version = print.node_constraint.as_deref().and_then(|c| {
+    let node_version = node_version_of(print);
+
+    php_distribution(print, &php_version)
+        .or_else(|| php_framework_by_marker(print, &php_version))
+        .or_else(|| lang_runtime(print))
+        .or_else(|| php_framework_by_package(print, &php_version))
+        .or_else(|| node_framework(print, &node_version))
+        .or_else(|| generic_shape(print, &php_version, &node_version))
+        .unwrap_or_else(nothing_recognisable)
+}
+
+/// The Node version a project asks for, as the generator wants it.
+fn node_version_of(print: &Fingerprint) -> Option<String> {
+    print.node_constraint.as_deref().and_then(|c| {
         // `.nvmrc` is often a bare major (`22`), which is what the generator
         // wants, so a major on its own is kept rather than rejected.
         let digits: String = c
@@ -299,12 +312,18 @@ pub fn infer(print: &Fingerprint) -> Detected {
             .take_while(|c| c.is_ascii_digit() || *c == '.')
             .collect();
         (!digits.is_empty()).then(|| digits.trim_end_matches('.').to_string())
-    });
+    })
+}
 
-    let php = |framework: Option<&'static str>,
-               doc: &str,
-               confidence: Confidence,
-               evidence: Vec<String>| Detected {
+/// A PHP answer.
+fn php_detected(
+    php_version: &Option<String>,
+    framework: Option<&'static str>,
+    doc: &str,
+    confidence: Confidence,
+    evidence: Vec<String>,
+) -> Detected {
+    Detected {
         framework,
         runtime: "php",
         server: None,
@@ -317,98 +336,23 @@ pub fn infer(print: &Fingerprint) -> Detected {
         node_start: None,
         confidence,
         evidence,
-    };
-
-    // ---- distributions built on another framework --------------------------
-    //
-    // These are asked *before* the framework they are built on, because they
-    // carry its markers too. Statamic ships Laravel's `artisan`; PrestaShop
-    // ships Symfony's `bin/console` and requires `symfony/*`. Measured: the
-    // `statamic/cms` rule further down was unreachable — every real Statamic
-    // site has an `artisan`, so the Laravel rule answered first and the
-    // Statamic rule could only have fired on a repository that is not a
-    // Statamic site. PrestaShop was answering as Symfony for the same reason.
-    //
-    // A more specific answer is not a nicety here. The document root differs
-    // (`.` for PrestaShop, `public` for Symfony) and getting it wrong produces
-    // a project that builds, starts, and serves a 404 — the failure with no
-    // error attached that this whole module exists to avoid.
-    for (package, name, root) in [("statamic/cms", "statamic", "public")] {
-        if has(&print.composer_requires, package) {
-            return php(
-                Some(name),
-                root,
-                Confidence::Certain,
-                vec!["composer.json".into()],
-            );
-        }
     }
+}
 
-    // By the name rather than by a require: see `Fingerprint::composer_name`.
-    for (package, name, root) in [("prestashop/prestashop", "prestashop", ".")] {
-        if print.composer_name.as_deref() == Some(package) {
-            return php(
-                Some(name),
-                root,
-                Confidence::Certain,
-                vec!["composer.json".into()],
-            );
-        }
-    }
-
-    // ---- PHP frameworks, by a marker only they have ------------------------
-
-    if print.artisan {
-        return php(
-            Some("laravel"),
-            "public",
-            Confidence::Certain,
-            vec!["artisan".into()],
-        );
-    }
-
-    if print.wp_config || print.wp_includes {
-        let mut evidence = Vec::new();
-        if print.wp_config {
-            evidence.push("wp-config.php".into());
-        }
-        if print.wp_includes {
-            evidence.push("wp-includes/".into());
-        }
-        // WordPress serves from the directory it is installed in.
-        return php(Some("wordpress"), ".", Confidence::Certain, evidence);
-    }
-
-    if print.bin_console
-        && print
-            .composer_requires
-            .iter()
-            .any(|r| r.starts_with("symfony/"))
-    {
-        return php(
-            Some("symfony"),
-            "public",
-            Confidence::Certain,
-            vec!["bin/console".into(), "composer.json".into()],
-        );
-    }
-
-    // ---- the lang runtimes, by markers only they have ----------------------
-    //
-    // Placed after the PHP framework markers (which are absolute) and before
-    // the generic composer/package heuristics, because a Go or Rust repository
-    // never carries `artisan` but often carries a `package.json` for tooling —
-    // scored generically, it would adopt as a node project that cannot start.
-    // A lang runtime, with the three things a framework on top of one can add:
-    // its name, the command that starts it, and the least its runtime may be.
-    // The plain runtimes pass `None` for all three; a Go module's floor is
-    // read off its own `go.mod` whichever way it was reached.
-    let lang = |framework: Option<&'static str>,
-                runtime: &'static str,
-                start: Option<&str>,
-                floor: Option<&str>,
-                confidence: Confidence,
-                evidence: &str| Detected {
+/// A lang runtime, with the three things a framework on top of one can add:
+/// its name, the command that starts it, and the least its runtime may be.
+/// The plain runtimes pass `None` for all three; a Go module's floor is
+/// read off its own `go.mod` whichever way it was reached.
+fn lang_detected(
+    print: &Fingerprint,
+    framework: Option<&'static str>,
+    runtime: &'static str,
+    start: Option<&str>,
+    floor: Option<&str>,
+    confidence: Confidence,
+    evidence: &str,
+) -> Detected {
+    Detected {
         framework,
         runtime,
         server: None, // a lang runtime has no web server to choose
@@ -428,21 +372,145 @@ pub fn infer(print: &Fingerprint) -> Detected {
         node_start: None,
         confidence,
         evidence: vec![evidence.to_string()],
-    };
+    }
+}
 
+/// A Node answer.
+fn node_detected(
+    node_version: &Option<String>,
+    framework: Option<&'static str>,
+    port: u16,
+    start: &str,
+    confidence: Confidence,
+    evidence: Vec<String>,
+) -> Detected {
+    Detected {
+        framework,
+        runtime: "node",
+        server: None,
+        document_root: None,
+        php_version: None,
+        node_version: node_version.clone(),
+        runtime_floor: None,
+        lang_start: None,
+        node_port: Some(port),
+        node_start: Some(start.to_string()),
+        confidence,
+        evidence,
+    }
+}
+
+/// Distributions built on another framework.
+fn php_distribution(print: &Fingerprint, php_version: &Option<String>) -> Option<Detected> {
+    // These are asked *before* the framework they are built on, because they
+    // carry its markers too. Statamic ships Laravel's `artisan`; PrestaShop
+    // ships Symfony's `bin/console` and requires `symfony/*`. Measured: the
+    // `statamic/cms` rule further down was unreachable — every real Statamic
+    // site has an `artisan`, so the Laravel rule answered first and the
+    // Statamic rule could only have fired on a repository that is not a
+    // Statamic site. PrestaShop was answering as Symfony for the same reason.
+    //
+    // A more specific answer is not a nicety here. The document root differs
+    // (`.` for PrestaShop, `public` for Symfony) and getting it wrong produces
+    // a project that builds, starts, and serves a 404 — the failure with no
+    // error attached that this whole module exists to avoid.
+    for (package, name, root) in [("statamic/cms", "statamic", "public")] {
+        if has(&print.composer_requires, package) {
+            return Some(php_detected(
+                php_version,
+                Some(name),
+                root,
+                Confidence::Certain,
+                vec!["composer.json".into()],
+            ));
+        }
+    }
+
+    // By the name rather than by a require: see `Fingerprint::composer_name`.
+    for (package, name, root) in [("prestashop/prestashop", "prestashop", ".")] {
+        if print.composer_name.as_deref() == Some(package) {
+            return Some(php_detected(
+                php_version,
+                Some(name),
+                root,
+                Confidence::Certain,
+                vec!["composer.json".into()],
+            ));
+        }
+    }
+
+    None
+}
+
+/// PHP frameworks, by a marker only they have.
+fn php_framework_by_marker(print: &Fingerprint, php_version: &Option<String>) -> Option<Detected> {
+    if print.artisan {
+        return Some(php_detected(
+            php_version,
+            Some("laravel"),
+            "public",
+            Confidence::Certain,
+            vec!["artisan".into()],
+        ));
+    }
+
+    if print.wp_config || print.wp_includes {
+        let mut evidence = Vec::new();
+        if print.wp_config {
+            evidence.push("wp-config.php".into());
+        }
+        if print.wp_includes {
+            evidence.push("wp-includes/".into());
+        }
+        // WordPress serves from the directory it is installed in.
+        return Some(php_detected(
+            php_version,
+            Some("wordpress"),
+            ".",
+            Confidence::Certain,
+            evidence,
+        ));
+    }
+
+    if print.bin_console
+        && print
+            .composer_requires
+            .iter()
+            .any(|r| r.starts_with("symfony/"))
+    {
+        return Some(php_detected(
+            php_version,
+            Some("symfony"),
+            "public",
+            Confidence::Certain,
+            vec!["bin/console".into(), "composer.json".into()],
+        ));
+    }
+
+    None
+}
+
+/// The lang runtimes, by markers only they have.
+///
+/// Placed after the PHP framework markers (which are absolute) and before
+/// the generic composer/package heuristics, because a Go or Rust repository
+/// never carries `artisan` but often carries a `package.json` for tooling —
+/// scored generically, it would adopt as a node project that cannot start.
+fn lang_runtime(print: &Fingerprint) -> Option<Detected> {
     // Deno first among the JavaScript runtimes, and before Go for the same
     // reason the whole block sits where it does: `deno.json` is Deno's import
     // map and nothing else reads it, so a repository carrying one has already
     // committed. Node would not resolve its imports at all.
     if print.deno_config {
-        return lang(
+        return Some(lang_detected(
+            print,
             None,
             "deno",
             None,
             None,
             Confidence::Certain,
             "deno.json / deno.lock",
-        );
+        ));
     }
     // Bun only when nothing says npm. A Bun project's `package.json` is a Node
     // project's `package.json`; the lockfile is the only difference, and a
@@ -451,17 +519,26 @@ pub fn infer(print: &Fingerprint) -> Detected {
     // so it falls through to the node heuristics below, which is the answer
     // that was right before Bun was an option.
     if print.bun_lock && !print.npm_lock {
-        return lang(
+        return Some(lang_detected(
+            print,
             None,
             "bun",
             None,
             None,
             Confidence::Certain,
             "bun.lock / bunfig.toml",
-        );
+        ));
     }
     if print.go_mod {
-        return lang(None, "go", None, None, Confidence::Certain, "go.mod");
+        return Some(lang_detected(
+            print,
+            None,
+            "go",
+            None,
+            None,
+            Confidence::Certain,
+            "go.mod",
+        ));
     }
     // Loco before the plain Cargo.toml rule it would otherwise fall into. Its
     // binary is a CLI — `cargo run --release` with no arguments prints usage
@@ -469,51 +546,83 @@ pub fn infer(print: &Fingerprint) -> Detected {
     // Traefik can reach it and on the port the Rust runtime is given. No
     // floor: the Rust image floats on `rust:1`, newer than any crate's MSRV.
     if print.cargo_toml && has(&print.cargo_deps, "loco-rs") {
-        return lang(
+        return Some(lang_detected(
+            print,
             Some("loco"),
             "rust",
             Some("cargo run --release -- start --binding 0.0.0.0 --port 8080"),
             None,
             Confidence::Certain,
             "Cargo.toml (loco-rs)",
-        );
+        ));
     }
     if print.cargo_toml {
-        return lang(None, "rust", None, None, Confidence::Certain, "Cargo.toml");
+        return Some(lang_detected(
+            print,
+            None,
+            "rust",
+            None,
+            None,
+            Confidence::Certain,
+            "Cargo.toml",
+        ));
     }
     if print.gemfile {
-        return lang(None, "ruby", None, None, Confidence::Certain, "Gemfile");
+        return Some(lang_detected(
+            print,
+            None,
+            "ruby",
+            None,
+            None,
+            Confidence::Certain,
+            "Gemfile",
+        ));
     }
     if print.manage_py {
-        return lang(None, "python", None, None, Confidence::Certain, "manage.py");
+        return Some(lang_detected(
+            print,
+            None,
+            "python",
+            None,
+            None,
+            Confidence::Certain,
+            "manage.py",
+        ));
     }
     // Masonite's `craft` is to it what `manage.py` is to Django: the runner
     // only that framework puts at the root. `craft serve` is its server, on
     // 127.0.0.1:8000 unless told otherwise, so both are told. Masonite 5
     // documents Python 3.10 as its least.
     if print.craft {
-        return lang(
+        return Some(lang_detected(
+            print,
             Some("masonite"),
             "python",
             Some("python craft serve -b 0.0.0.0 -p 8000"),
             Some("3.10"),
             Confidence::Certain,
             "craft",
-        );
+        ));
     }
     // Weaker than the Django marker: a composer.json beside it means a PHP
     // repo that happens to ship a Python tool, and PHP wins below.
     if print.python_deps && !print.composer_json {
-        return lang(
+        return Some(lang_detected(
+            print,
             None,
             "python",
             None,
             None,
             Confidence::Likely,
             "requirements.txt / pyproject.toml",
-        );
+        ));
     }
 
+    None
+}
+
+/// PHP frameworks, by the package they require.
+fn php_framework_by_package(print: &Fingerprint, php_version: &Option<String>) -> Option<Detected> {
     // (package, framework, the root that framework serves from).
     //
     // The third column used to be a shared `public` fallback, which is only
@@ -536,36 +645,21 @@ pub fn infer(print: &Fingerprint) -> Detected {
     ] {
         if has(&print.composer_requires, package) {
             let doc = document_root(print).unwrap_or_else(|| root.to_string());
-            return php(
+            return Some(php_detected(
+                php_version,
                 Some(name),
                 &doc,
                 Confidence::Certain,
                 vec!["composer.json".into()],
-            );
+            ));
         }
     }
 
-    // ---- Node frameworks ---------------------------------------------------
+    None
+}
 
-    let node = |framework: Option<&'static str>,
-                port: u16,
-                start: &str,
-                confidence: Confidence,
-                evidence: Vec<String>| Detected {
-        framework,
-        runtime: "node",
-        server: None,
-        document_root: None,
-        php_version: None,
-        node_version: node_version.clone(),
-        runtime_floor: None,
-        lang_start: None,
-        node_port: Some(port),
-        node_start: Some(start.to_string()),
-        confidence,
-        evidence,
-    };
-
+/// Node frameworks.
+fn node_framework(print: &Fingerprint, node_version: &Option<String>) -> Option<Detected> {
     if print.package_json && !print.composer_json {
         // (package, framework, port, the least Node it documents). AdonisJS
         // sits above `vite`, which its starter kits carry as a dev dependency
@@ -591,7 +685,8 @@ pub fn infer(print: &Fingerprint) -> Detected {
                 } else {
                     "npm run dev"
                 };
-                let mut out = node(
+                let mut out = node_detected(
+                    node_version,
                     Some(name),
                     port,
                     start,
@@ -599,13 +694,20 @@ pub fn infer(print: &Fingerprint) -> Detected {
                     vec!["package.json".into()],
                 );
                 out.runtime_floor = floor.map(str::to_string);
-                return out;
+                return Some(out);
             }
         }
     }
 
-    // ---- generic shapes ----------------------------------------------------
+    None
+}
 
+/// Generic shapes: a PHP or Node project with no framework to name.
+fn generic_shape(
+    print: &Fingerprint,
+    php_version: &Option<String>,
+    node_version: &Option<String>,
+) -> Option<Detected> {
     if print.composer_json || print.index_php_root || print.index_php_public || print.public_dir {
         let doc = document_root(print).unwrap_or_else(|| "public".into());
         let mut evidence = Vec::new();
@@ -617,7 +719,13 @@ pub fn infer(print: &Fingerprint) -> Detected {
         } else if print.index_php_root {
             evidence.push("index.php".into());
         }
-        return php(None, &doc, Confidence::Likely, evidence);
+        return Some(php_detected(
+            php_version,
+            None,
+            &doc,
+            Confidence::Likely,
+            evidence,
+        ));
     }
 
     if print.package_json {
@@ -626,15 +734,20 @@ pub fn infer(print: &Fingerprint) -> Detected {
         } else {
             "npm run dev"
         };
-        return node(
+        return Some(node_detected(
+            node_version,
             None,
             3000,
             start,
             Confidence::Likely,
             vec!["package.json".into()],
-        );
+        ));
     }
 
+    None
+}
+
+fn nothing_recognisable() -> Detected {
     // Nothing recognisable. Reported as a guess with no evidence, so the form
     // shows defaults the user is expected to correct rather than an answer.
     Detected {
@@ -753,14 +866,11 @@ pub struct ServiceHint {
 /// and completely wrong here — it would report `SERVICE_MYSQL_ENABLE` as
 /// something a Laravel project had asked for.
 fn env_pairs(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| line.split_once('='))
+    crate::config::assignments(text)
         .map(|(k, v)| {
             (
-                k.trim().to_ascii_uppercase(),
-                v.trim().trim_matches(['"', '\'']).to_ascii_lowercase(),
+                k.to_ascii_uppercase(),
+                v.trim_matches(['"', '\'']).to_ascii_lowercase(),
             )
         })
         .collect()
@@ -1123,6 +1233,179 @@ pub fn adoptable(root: &Path) -> Vec<Adoptable> {
 
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
+}
+
+/// Turn a detection into a manifest the schema accepts.
+/// Turn a detected folder into a manifest.
+///
+/// ## Why this takes an `Env`
+///
+/// It did not, and that was not a decision — it was the reason three settings
+/// were ignored. A folder adopted here got `"8.4"` for PHP and `"nginx"` for the
+/// server no matter what **Settings → Defaults** said, while the same person
+/// creating the same project from the wizard got what they had chosen. Two
+/// routes to "a new project", two answers, and nothing on either screen
+/// explaining the difference. The signature was the whole cause: with no `Env`
+/// there was nothing to read, so a literal was the only thing left to write.
+///
+/// All three call sites already hold `root`, so this cost them a load each.
+///
+/// `detected.server` is gone from here for the same reason and one more: it is
+/// `"nginx"` at every one of the four places `detect.rs` sets it, so it was
+/// never a detection — it was this setting, spelled somewhere it could not be
+/// changed.
+///
+/// ## The domain, and a note that was out of date
+///
+/// `env.schema.json` said of `DEFAULT_TLD_SUFFIX`: *"Project domains do NOT use
+/// it — those are written literally into stackvo.json"*. That was true once and
+/// has not been since `formToSpec` started taking the suffix as an argument;
+/// `src/lib/manifest.js` records why, and says the literal `.loc` it replaced
+/// "is not what the stack is configured with", so a project created without a
+/// typed domain "got an address that nothing served".
+///
+/// The wizard was fixed. This was not, and the two drifted apart into different
+/// *hostnames* rather than different defaults: the wizard produced
+/// `shop.stackvo.loc` and adoption produced `shop.loc`. Only one of those has a
+/// router, a certificate and a hosts entry. Reading the suffix here is what
+/// makes the two routes agree, and `certs::suffix` is the reader the rest of
+/// the app already uses — including the certificate that has to cover whatever
+/// this writes.
+/// The hostname a project gets when nobody typed one.
+///
+/// `<name>.<suffix>` for a plain name: `shop` under `stackvo.loc` is
+/// `shop.stackvo.loc`, and the wizard's first suggestion is the same string
+/// (`defaultDomain` in `src/lib/manifest.js` is this function's twin — the two
+/// routes to a project must keep producing one answer).
+///
+/// A dotted name is already a hostname missing only its TLD. A park that Herd,
+/// Valet or a hand-written vhost served names its folders after their sites —
+/// `api.showtv`, `localnews.parser` — and hanging the whole suffix under one of
+/// those gave `api.showtv.stackvo.loc`: a fourth label nobody chose, under a
+/// wildcard that reaches exactly one (`*.stackvo.loc` covers `api.stackvo.loc`
+/// and not `api.showtv.stackvo.loc`, see `certs::san_covers`), beside siblings
+/// the same person had created by hand as `api.showtv.loc`. "Adopt all" over
+/// such a park wrote fourteen of them in one press. So a dotted name keeps the
+/// labels it has and takes only the suffix's last one: `api.showtv.loc`.
+pub(crate) fn default_domain(name: &str, suffix: &str) -> String {
+    if name.contains('.') {
+        let tld = suffix.rsplit('.').next().unwrap_or(suffix);
+        format!("{name}.{tld}")
+    } else {
+        format!("{name}.{suffix}")
+    }
+}
+
+pub(crate) fn detected_spec(
+    name: &str,
+    detected: &Detected,
+    env: &crate::config::Env,
+    suffix: &str,
+) -> serde_json::Value {
+    let mut spec = serde_json::json!({
+        "name": name,
+        "domain": default_domain(name, suffix),
+        "runtime": detected.runtime,
+    });
+
+    if detected.runtime == "node" {
+        // What the folder says beats the setting — a `package.json` naming a
+        // version is a declaration, and the setting is only the answer for a
+        // folder that made none. A floor the framework documents (AdonisJS:
+        // Node 24) raises that answer and never lowers it.
+        let version = detected.node_version.clone().unwrap_or_else(|| {
+            let setting = env
+                .get("SUPPORTED_LANGUAGES_NODEJS_DEFAULT")
+                .map(str::to_string)
+                .unwrap_or_else(|| "24".into());
+            match detected.runtime_floor.as_deref() {
+                Some(floor) if version_lt(&setting, floor) => floor.to_string(),
+                _ => setting,
+            }
+        });
+        spec["node"] = serde_json::json!({
+            "version": version,
+            "install": "npm install",
+            "start": detected.node_start.clone().unwrap_or_else(|| "npm run dev".into()),
+            "port": detected.node_port.unwrap_or(3000),
+        });
+    } else if let Some(defaults) = crate::manifest::lang_defaults(detected.runtime) {
+        // The ecosystem defaults, written out so the adopted manifest is
+        // explicit about what it will run rather than relying on the reader
+        // knowing them.
+        //
+        // The version is the setting's default — unless the module's own
+        // `go` directive asks for more, in which case the directive wins. The
+        // other way round from PHP, where a `composer.json` constraint is
+        // read *as* the version: a `go` directive is a floor by definition
+        // and newer Go compiles older modules, so the higher of the two is
+        // always right. Goravel 1.18 writes `go 1.25.0`; a workspace whose
+        // setting still says 1.23 would otherwise build it on a toolchain
+        // that has to download the one it needs on every image build.
+        //
+        // "The setting" is the workspace's, read the same way the PHP and node
+        // branches read theirs: `lang_defaults` quotes the *compiled* table,
+        // and a `.env` that moved `SUPPORTED_LANGUAGES_GO_DEFAULT` is a
+        // decision this must not read past. Only the three runtimes whose
+        // table default is their real default take it from here; Rust, Bun
+        // and Deno keep the literals `lang_defaults` explains beside them.
+        let key = match detected.runtime {
+            "python" => Some("SUPPORTED_LANGUAGES_PYTHON_DEFAULT"),
+            "go" => Some("SUPPORTED_LANGUAGES_GO_DEFAULT"),
+            "ruby" => Some("SUPPORTED_LANGUAGES_RUBY_DEFAULT"),
+            _ => None,
+        };
+        let setting = key
+            .and_then(|key| env.get(key))
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| v.trim().to_string())
+            .unwrap_or(defaults.version);
+        let version = match detected.runtime_floor.as_deref() {
+            Some(floor) if version_lt(&setting, floor) => floor.to_string(),
+            _ => setting,
+        };
+        let mut block = serde_json::Map::new();
+        block.insert("version".into(), serde_json::json!(version));
+        if let Some(install) = defaults.install {
+            block.insert("install".into(), serde_json::json!(install));
+        }
+        if let Some(build) = defaults.build {
+            block.insert("build".into(), serde_json::json!(build));
+        }
+        // A framework's own start command over the ecosystem's: Masonite is
+        // served by `craft`, Loco by its binary's `start` subcommand, and the
+        // defaults would run nothing (no `main.py`) or print usage.
+        let start = detected.lang_start.clone().unwrap_or(defaults.start);
+        block.insert("start".into(), serde_json::json!(start));
+        block.insert("port".into(), serde_json::json!(defaults.port));
+        spec[detected.runtime] = serde_json::Value::Object(block);
+    } else {
+        // Detection first, the setting second — the same order as the version
+        // fields below, and the opposite of what this used to do. `detected.server`
+        // is `None` unless something actually said so (DDEV's `webserver_type`
+        // is the one that does), and reading the setting first meant importing
+        // a DDEV project configured for Apache as whatever the setting named,
+        // with the evidence recorded and ignored.
+        spec["server"] = serde_json::json!(detected
+            .server
+            .map(str::to_string)
+            .unwrap_or_else(|| env.default_server()));
+        spec["document_root"] = serde_json::json!(detected
+            .document_root
+            .clone()
+            .unwrap_or_else(|| "public".into()));
+        spec["php"] = serde_json::json!({
+            // Same order as node above: a version the folder declares wins, and
+            // the setting answers for one that declares nothing.
+            "version": detected
+                .php_version
+                .clone()
+                .or_else(|| env.get("SUPPORTED_LANGUAGES_PHP_DEFAULT").map(str::to_string))
+                .unwrap_or_else(|| "8.4".into()),
+        });
+    }
+
+    spec
 }
 
 #[cfg(test)]

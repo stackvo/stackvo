@@ -491,153 +491,11 @@ pub fn normalize(json: &serde_json::Value, raw: &str, dir_name: &str) -> Manifes
     let mut errors: Vec<Finding> = Vec::new();
     let mut warnings: Vec<Finding> = Vec::new();
 
-    let mut error = |code: &str, path: &str, msg: String| {
-        errors.push(Finding {
-            code: code.into(),
-            path: path.into(),
-            message: msg,
-        })
-    };
-
-    // ---- name -----------------------------------------------------------
-    let name = str_field(json, "name").unwrap_or_else(|| dir_name.to_string());
-    if str_field(json, "name").is_none() {
-        error("MISSING_NAME", "name", "`name` is required".into());
-    } else if name != dir_name {
-        error(
-            "W-04",
-            "name",
-            format!("`name` is \"{name}\" but the directory is \"{dir_name}\"; containers are keyed off the directory, so the project would be unreachable"),
-        );
-    }
-
-    // A capital in the name is not a style question: `image: stackvo-<name>`
-    // is an image reference, and Docker refuses those unless they are
-    // lower-case. Created projects are canonicalised before the directory is
-    // made (`workspace::canonical_name`); an adopted directory keeps its own
-    // name, so this says why the build the generator writes is unusual.
-    if name != name.to_ascii_lowercase() {
-        warnings.push(Finding {
-            code: "NAME_CASE".into(),
-            path: "name".into(),
-            message: format!(
-                "\"{name}\" has capitals; Docker image references must be lower-case, so the image is tagged \"stackvo-{}\" while the directory keeps its own spelling",
-                name.to_ascii_lowercase()
-            ),
-        });
-    }
-
-    // ---- domain (required; no fallback exists) ---------------------------
-    //
-    // Lower-cased on the way in. Hostnames are case-insensitive, but the
-    // Traefik `Host()` rule, the hosts-file line and the certificate SAN are
-    // three separate strings compared byte-for-byte in three separate places —
-    // `Aksoyca.loc` in the manifest is a project that resolves and then 404s.
-    let domain = str_field(json, "domain").map(|d| d.trim().to_ascii_lowercase());
-    if domain.is_none() {
-        error(
-            "MISSING_DOMAIN",
-            "domain",
-            "`domain` is required — the generator aborts this project without it".into(),
-        );
-    }
-
-    // ---- runtime, with the legacy aliases ---------------------------------
-    let declared = str_field(json, "runtime");
-    let runtime = match declared.as_deref() {
-        None => {
-            warnings.push(Finding {
-                code: "RUNTIME_IMPLICIT".into(),
-                path: "runtime".into(),
-                message: "no `runtime` key; defaulting to \"php\" per the contract".into(),
-            });
-            "php".to_string()
-        }
-        Some(id @ ("php" | "node" | "python" | "go" | "ruby" | "rust" | "bun" | "deno")) => {
-            id.to_string()
-        }
-        Some(alias @ ("nodejs" | "js")) => {
-            error(
-                "C-01",
-                "runtime",
-                format!("\"{alias}\" is a legacy alias; the canonical id is \"node\""),
-            );
-            "node".to_string()
-        }
-        Some(alias @ "golang") => {
-            error(
-                "C-02",
-                "runtime",
-                format!("\"{alias}\" is not a runtime id; the canonical id is \"go\""),
-            );
-            "go".to_string()
-        }
-        Some(other) => {
-            error(
-                "C-02",
-                "runtime",
-                format!(
-                    "runtime \"{other}\" has no generator — php, node, python, go, ruby, rust, bun and deno are implemented"
-                ),
-            );
-            other.to_string()
-        }
-    };
-
-    // A `nodejs` block is the signature of a manifest written by the web UI,
-    // which also omits `runtime` — so it generates as PHP. See C-01.
-    if json.get("nodejs").is_some() {
-        error(
-            "C-01",
-            "nodejs",
-            "runtime block is named \"nodejs\"; the canonical key is \"node\". Written by the web UI, this manifest generates as PHP and cannot build".into(),
-        );
-    }
-    // A runtime block that does not belong to the declared runtime is dead
-    // weight at best and a sign the file was hand-merged at worst.
-    // `is_null` and not `is_some`: a serialised manifest carries `"node": null`
-    // for every PHP project, and that value comes straight back here when the
-    // editor posts what it was handed. An absent block and a null one say the
-    // same thing — this project has no such runtime — and only one of them used
-    // to be readable.
-    for orphan in ["python", "ruby", "golang", "go", "rust", "node"] {
-        if orphan != runtime && json.get(orphan).is_some_and(|v| !v.is_null()) {
-            error(
-                "C-02",
-                orphan,
-                format!("runtime block \"{orphan}\" does not match runtime \"{runtime}\""),
-            );
-        }
-    }
-
-    // ---- server / webserver ----------------------------------------------
-    let has_server = json.get("server").is_some();
-    let has_webserver = json.get("webserver").is_some();
-    if has_server && has_webserver {
-        error(
-            "C-10",
-            "server",
-            "both `server` and `webserver` are present; emit only `server`".into(),
-        );
-    } else if has_webserver {
-        warnings.push(Finding {
-            code: "C-10".into(),
-            path: "webserver".into(),
-            message: "`webserver` is the deprecated spelling; the canonical field is `server`"
-                .into(),
-        });
-    }
-
-    let server = str_field(json, "server").or_else(|| str_field(json, "webserver"));
-    if let Some(s) = &server {
-        if !SERVERS.contains(&s.as_str()) {
-            error(
-                "INVALID_SERVER",
-                "server",
-                format!("\"{s}\" is not one of {}", SERVERS.join(", ")),
-            );
-        }
-    }
+    let name = read_name(json, dir_name, &mut errors, &mut warnings);
+    let domain = read_domain(json, &mut errors);
+    let runtime = read_runtime(json, &mut errors, &mut warnings);
+    check_runtime_blocks(json, &runtime, &mut errors);
+    let server = read_server(json, &mut errors, &mut warnings);
 
     // ---- runtime blocks ---------------------------------------------------
     let php = (runtime == "php")
@@ -650,144 +508,22 @@ pub fn normalize(json: &serde_json::Value, raw: &str, dir_name: &str) -> Manifes
         .contains(&runtime.as_str())
         .then(|| read_lang(json, &runtime, &mut errors))
         .flatten();
-
-    if runtime != "php" {
-        for k in ["server", "webserver", "document_root", "php"] {
-            if json.get(k).is_some() {
-                warnings.push(Finding {
-                    code: "NODE_EXTRA_KEY".into(),
-                    path: k.into(),
-                    message: format!("`{k}` is ignored when runtime is {runtime}"),
-                });
-            }
-        }
-    }
+    warn_php_keys_off_php(json, &runtime, &mut warnings);
 
     // ---- extra hostnames --------------------------------------------------
     let aliases = read_aliases(json, domain.as_deref(), &mut warnings);
-
-    // The intent only. The name it produces is derived from whatever this
-    // machine's address is when it is asked for — see `lan.rs` for why storing
-    // it would be storing something that stops being true.
-    let lan_share = json
-        .get("lan_share")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
+    let lan_share = read_lan_share(json);
 
     // ---- declared services ------------------------------------------------
     let services = read_services(json, &mut warnings);
 
-    // ---- lifecycle hooks --------------------------------------------
-    //
-    // Warnings, never errors. A typo in an optional convenience must not be
-    // the reason a project cannot be opened or built; the step that could not
-    // be read simply does not run, and the reason is on screen.
-    let (hooks, hook_problems) = crate::hooks::parse(json);
-    for problem in hook_problems {
-        warnings.push(Finding {
-            code: "HOOK".into(),
-            path: problem.path,
-            message: problem.message,
-        });
-    }
-
-    // ---- scheduled jobs ---------------------------------------------------
-    //
-    // Warnings for the third time and for the third identical reason: a
-    // project with one unreadable job still has three that run, and a typo in
-    // a schedule must not be why a project cannot be opened.
-    let (schedule, schedule_problems) = crate::cron::parse(json);
-    for problem in schedule_problems {
-        warnings.push(Finding {
-            code: "SCHEDULE".into(),
-            path: problem.path,
-            message: problem.message,
-        });
-    }
-
-    // ---- supervised processes ---------------------------------------------
-    //
-    // Warnings again, and for the same reason: one queue worker with a typo
-    // in it must not stop the web server from being generated.
-    let (processes, process_problems) = crate::processes::parse(json);
-    for problem in process_problems {
-        warnings.push(Finding {
-            code: "PROCESS".into(),
-            path: problem.path,
-            message: problem.message,
-        });
-    }
-
-    // ---- declared commands ------------------------------------------
-    //
-    // Warnings for the same reason hooks are: a project with one unreadable
-    // command still has ten that work, and refusing to open it would be the
-    // wrong trade for a convenience.
-    let (commands, command_problems) = crate::quickcmd::parse(json);
-    for problem in command_problems {
-        warnings.push(Finding {
-            code: "COMMAND".into(),
-            path: problem.path,
-            message: problem.message,
-        });
-    }
-
-    // ---- declared sidecars -----------------------------------------
-    //
-    // Warnings, exactly as the two blocks above are: a project with one
-    // unreadable sidecar still has a runtime, a domain and a Dockerfile, and
-    // refusing to open it would be the wrong trade.
-    let (sidecars, sidecar_problems) = crate::sidecar::parse(json);
-    for problem in sidecar_problems {
-        warnings.push(Finding {
-            code: "SIDECAR".into(),
-            path: problem.path,
-            message: problem.message,
-        });
-    }
-
-    // ---- declared components ----------------------------------------
-    //
-    // Warnings rather than errors, like the sidecars above: a project with one
-    // unreadable component still has a runtime and a domain, and refusing to
-    // open it would lose the nine parts that are fine to report the tenth.
-    let (components, component_problems) = crate::component::parse(json);
-    for problem in component_problems {
-        warnings.push(Finding {
-            code: "COMPONENT".into(),
-            path: problem.path,
-            message: problem.message,
-        });
-    }
-
-    // One namespace on the machine, so one name-maker and one check. A
-    // component and a sidecar sharing an id would be two declarations
-    // producing one container, with whichever compose wrote last winning.
-    for (id, _) in components.iter() {
-        if sidecars.get(id).is_some() {
-            warnings.push(Finding {
-                code: "COMPONENT".into(),
-                path: format!("components.{id}"),
-                message: format!(
-                    "`{id}` is also a sidecar. Both become the container                      stackvo-<project>-{id}, so one of them has to be renamed"
-                ),
-            });
-        }
-    }
-
-    // ---- declared providers -----------------------------------------
-    //
-    // Warnings, like the three blocks above and for the same reason: a project
-    // with one unreadable recipe still has a runtime, a domain and a database,
-    // and refusing to open it would be the wrong trade for a convenience.
-    let (providers, provider_problems) = crate::provider::parse(json);
-    for problem in provider_problems {
-        warnings.push(Finding {
-            code: "PROVIDER".into(),
-            path: format!("providers.{}", problem.provider),
-            message: problem.message,
-        });
-    }
+    let hooks = read_hooks(json, &mut warnings);
+    let schedule = read_schedule(json, &mut warnings);
+    let processes = read_processes(json, &mut warnings);
+    let commands = read_commands(json, &mut warnings);
+    let sidecars = read_sidecars(json, &mut warnings);
+    let components = read_components(json, &sidecars, &mut warnings);
+    let providers = read_providers(json, &mut warnings);
 
     // ---- write rules the Bash parser depends on ---------------------------
     check_extension_layout(raw, &mut errors);
@@ -816,6 +552,359 @@ pub fn normalize(json: &serde_json::Value, raw: &str, dir_name: &str) -> Manifes
         warnings,
         local: Vec::new(),
     }
+}
+
+/// One finding, in the shape both lists hold.
+fn finding(code: &str, path: &str, message: String) -> Finding {
+    Finding {
+        code: code.into(),
+        path: path.into(),
+        message,
+    }
+}
+
+/// Every problem an optional block's own parser reported, as warnings under
+/// one code.
+fn warn_problems(
+    warnings: &mut Vec<Finding>,
+    code: &str,
+    problems: impl IntoIterator<Item = (String, String)>,
+) {
+    for (path, message) in problems {
+        warnings.push(Finding {
+            code: code.into(),
+            path,
+            message,
+        });
+    }
+}
+
+/// `name`. Paired with [`to_json`]'s first line.
+fn read_name(
+    json: &serde_json::Value,
+    dir_name: &str,
+    errors: &mut Vec<Finding>,
+    warnings: &mut Vec<Finding>,
+) -> String {
+    let name = str_field(json, "name").unwrap_or_else(|| dir_name.to_string());
+    if str_field(json, "name").is_none() {
+        errors.push(finding("MISSING_NAME", "name", "`name` is required".into()));
+    } else if name != dir_name {
+        errors.push(finding(
+            "W-04",
+            "name",
+            format!("`name` is \"{name}\" but the directory is \"{dir_name}\"; containers are keyed off the directory, so the project would be unreachable"),
+        ));
+    }
+
+    // A capital in the name is not a style question: `image: stackvo-<name>`
+    // is an image reference, and Docker refuses those unless they are
+    // lower-case. Created projects are canonicalised before the directory is
+    // made (`workspace::canonical_name`); an adopted directory keeps its own
+    // name, so this says why the build the generator writes is unusual.
+    if name != name.to_ascii_lowercase() {
+        warnings.push(Finding {
+            code: "NAME_CASE".into(),
+            path: "name".into(),
+            message: format!(
+                "\"{name}\" has capitals; Docker image references must be lower-case, so the image is tagged \"stackvo-{}\" while the directory keeps its own spelling",
+                name.to_ascii_lowercase()
+            ),
+        });
+    }
+    name
+}
+
+/// `domain` (required; no fallback exists).
+///
+/// Lower-cased on the way in. Hostnames are case-insensitive, but the
+/// Traefik `Host()` rule, the hosts-file line and the certificate SAN are
+/// three separate strings compared byte-for-byte in three separate places —
+/// `Aksoyca.loc` in the manifest is a project that resolves and then 404s.
+fn read_domain(json: &serde_json::Value, errors: &mut Vec<Finding>) -> Option<String> {
+    let domain = str_field(json, "domain").map(|d| d.trim().to_ascii_lowercase());
+    if domain.is_none() {
+        errors.push(finding(
+            "MISSING_DOMAIN",
+            "domain",
+            "`domain` is required — the generator aborts this project without it".into(),
+        ));
+    }
+    domain
+}
+
+/// `runtime`, with the legacy aliases.
+fn read_runtime(
+    json: &serde_json::Value,
+    errors: &mut Vec<Finding>,
+    warnings: &mut Vec<Finding>,
+) -> String {
+    let declared = str_field(json, "runtime");
+    match declared.as_deref() {
+        None => {
+            warnings.push(Finding {
+                code: "RUNTIME_IMPLICIT".into(),
+                path: "runtime".into(),
+                message: "no `runtime` key; defaulting to \"php\" per the contract".into(),
+            });
+            "php".to_string()
+        }
+        Some(id @ ("php" | "node" | "python" | "go" | "ruby" | "rust" | "bun" | "deno")) => {
+            id.to_string()
+        }
+        Some(alias @ ("nodejs" | "js")) => {
+            errors.push(finding(
+                "C-01",
+                "runtime",
+                format!("\"{alias}\" is a legacy alias; the canonical id is \"node\""),
+            ));
+            "node".to_string()
+        }
+        Some(alias @ "golang") => {
+            errors.push(finding(
+                "C-02",
+                "runtime",
+                format!("\"{alias}\" is not a runtime id; the canonical id is \"go\""),
+            ));
+            "go".to_string()
+        }
+        Some(other) => {
+            errors.push(finding(
+                "C-02",
+                "runtime",
+                format!(
+                    "runtime \"{other}\" has no generator — php, node, python, go, ruby, rust, bun and deno are implemented"
+                ),
+            ));
+            other.to_string()
+        }
+    }
+}
+
+/// Runtime blocks under the wrong name, or for a runtime that is not this one.
+fn check_runtime_blocks(json: &serde_json::Value, runtime: &str, errors: &mut Vec<Finding>) {
+    // A `nodejs` block is the signature of a manifest written by the web UI,
+    // which also omits `runtime` — so it generates as PHP. See C-01.
+    if json.get("nodejs").is_some() {
+        errors.push(finding(
+            "C-01",
+            "nodejs",
+            "runtime block is named \"nodejs\"; the canonical key is \"node\". Written by the web UI, this manifest generates as PHP and cannot build".into(),
+        ));
+    }
+    // A runtime block that does not belong to the declared runtime is dead
+    // weight at best and a sign the file was hand-merged at worst.
+    // `is_null` and not `is_some`: a serialised manifest carries `"node": null`
+    // for every PHP project, and that value comes straight back here when the
+    // editor posts what it was handed. An absent block and a null one say the
+    // same thing — this project has no such runtime — and only one of them used
+    // to be readable.
+    for orphan in ["python", "ruby", "golang", "go", "rust", "node"] {
+        if orphan != runtime && json.get(orphan).is_some_and(|v| !v.is_null()) {
+            errors.push(finding(
+                "C-02",
+                orphan,
+                format!("runtime block \"{orphan}\" does not match runtime \"{runtime}\""),
+            ));
+        }
+    }
+}
+
+/// `server`, and its deprecated spelling `webserver`.
+fn read_server(
+    json: &serde_json::Value,
+    errors: &mut Vec<Finding>,
+    warnings: &mut Vec<Finding>,
+) -> Option<String> {
+    let has_server = json.get("server").is_some();
+    let has_webserver = json.get("webserver").is_some();
+    if has_server && has_webserver {
+        errors.push(finding(
+            "C-10",
+            "server",
+            "both `server` and `webserver` are present; emit only `server`".into(),
+        ));
+    } else if has_webserver {
+        warnings.push(Finding {
+            code: "C-10".into(),
+            path: "webserver".into(),
+            message: "`webserver` is the deprecated spelling; the canonical field is `server`"
+                .into(),
+        });
+    }
+
+    let server = str_field(json, "server").or_else(|| str_field(json, "webserver"));
+    if let Some(s) = &server {
+        if !SERVERS.contains(&s.as_str()) {
+            errors.push(finding(
+                "INVALID_SERVER",
+                "server",
+                format!("\"{s}\" is not one of {}", SERVERS.join(", ")),
+            ));
+        }
+    }
+    server
+}
+
+/// The PHP-only keys, on a project that is not PHP.
+fn warn_php_keys_off_php(json: &serde_json::Value, runtime: &str, warnings: &mut Vec<Finding>) {
+    if runtime != "php" {
+        for k in ["server", "webserver", "document_root", "php"] {
+            if json.get(k).is_some() {
+                warnings.push(Finding {
+                    code: "NODE_EXTRA_KEY".into(),
+                    path: k.into(),
+                    message: format!("`{k}` is ignored when runtime is {runtime}"),
+                });
+            }
+        }
+    }
+}
+
+/// `lan_share`. The intent only. The name it produces is derived from whatever
+/// this machine's address is when it is asked for — see `lan.rs` for why
+/// storing it would be storing something that stops being true.
+fn read_lan_share(json: &serde_json::Value) -> bool {
+    json.get("lan_share")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// `hooks`, the lifecycle hooks.
+///
+/// Warnings, never errors. A typo in an optional convenience must not be
+/// the reason a project cannot be opened or built; the step that could not
+/// be read simply does not run, and the reason is on screen.
+fn read_hooks(json: &serde_json::Value, warnings: &mut Vec<Finding>) -> crate::hooks::Hooks {
+    let (hooks, problems) = crate::hooks::parse(json);
+    warn_problems(
+        warnings,
+        "HOOK",
+        problems.into_iter().map(|p| (p.path, p.message)),
+    );
+    hooks
+}
+
+/// `schedule`, the scheduled jobs.
+///
+/// Warnings for the third time and for the third identical reason: a
+/// project with one unreadable job still has three that run, and a typo in
+/// a schedule must not be why a project cannot be opened.
+fn read_schedule(json: &serde_json::Value, warnings: &mut Vec<Finding>) -> Vec<crate::cron::Job> {
+    let (schedule, problems) = crate::cron::parse(json);
+    warn_problems(
+        warnings,
+        "SCHEDULE",
+        problems.into_iter().map(|p| (p.path, p.message)),
+    );
+    schedule
+}
+
+/// `processes`, the supervised processes.
+///
+/// Warnings again, and for the same reason: one queue worker with a typo
+/// in it must not stop the web server from being generated.
+fn read_processes(
+    json: &serde_json::Value,
+    warnings: &mut Vec<Finding>,
+) -> Vec<crate::processes::Process> {
+    let (processes, problems) = crate::processes::parse(json);
+    warn_problems(
+        warnings,
+        "PROCESS",
+        problems.into_iter().map(|p| (p.path, p.message)),
+    );
+    processes
+}
+
+/// `commands`, the declared commands.
+///
+/// Warnings for the same reason hooks are: a project with one unreadable
+/// command still has ten that work, and refusing to open it would be the
+/// wrong trade for a convenience.
+fn read_commands(
+    json: &serde_json::Value,
+    warnings: &mut Vec<Finding>,
+) -> crate::quickcmd::Declared {
+    let (commands, problems) = crate::quickcmd::parse(json);
+    warn_problems(
+        warnings,
+        "COMMAND",
+        problems.into_iter().map(|p| (p.path, p.message)),
+    );
+    commands
+}
+
+/// `sidecars`, the declared sidecars.
+///
+/// Warnings, exactly as the two blocks above are: a project with one
+/// unreadable sidecar still has a runtime, a domain and a Dockerfile, and
+/// refusing to open it would be the wrong trade.
+fn read_sidecars(
+    json: &serde_json::Value,
+    warnings: &mut Vec<Finding>,
+) -> crate::sidecar::Declared {
+    let (sidecars, problems) = crate::sidecar::parse(json);
+    warn_problems(
+        warnings,
+        "SIDECAR",
+        problems.into_iter().map(|p| (p.path, p.message)),
+    );
+    sidecars
+}
+
+/// `components`, the declared components.
+///
+/// Warnings rather than errors, like the sidecars above: a project with one
+/// unreadable component still has a runtime and a domain, and refusing to
+/// open it would lose the nine parts that are fine to report the tenth.
+fn read_components(
+    json: &serde_json::Value,
+    sidecars: &crate::sidecar::Declared,
+    warnings: &mut Vec<Finding>,
+) -> crate::component::Declared {
+    let (components, problems) = crate::component::parse(json);
+    warn_problems(
+        warnings,
+        "COMPONENT",
+        problems.into_iter().map(|p| (p.path, p.message)),
+    );
+
+    // One namespace on the machine, so one name-maker and one check. A
+    // component and a sidecar sharing an id would be two declarations
+    // producing one container, with whichever compose wrote last winning.
+    for (id, _) in components.iter() {
+        if sidecars.get(id).is_some() {
+            warnings.push(Finding {
+                code: "COMPONENT".into(),
+                path: format!("components.{id}"),
+                message: format!(
+                    "`{id}` is also a sidecar. Both become the container                      stackvo-<project>-{id}, so one of them has to be renamed"
+                ),
+            });
+        }
+    }
+    components
+}
+
+/// `providers`, the declared providers.
+///
+/// Warnings, like the three blocks above and for the same reason: a project
+/// with one unreadable recipe still has a runtime, a domain and a database,
+/// and refusing to open it would be the wrong trade for a convenience.
+fn read_providers(
+    json: &serde_json::Value,
+    warnings: &mut Vec<Finding>,
+) -> Vec<crate::provider::Provider> {
+    let (providers, problems) = crate::provider::parse(json);
+    warn_problems(
+        warnings,
+        "PROVIDER",
+        problems
+            .into_iter()
+            .map(|p| (format!("providers.{}", p.provider), p.message)),
+    );
+    providers
 }
 
 /// The committed manifest, and the machine-local file that may sit beside it.
@@ -1620,6 +1709,27 @@ fn check_extension_layout(raw: &str, errors: &mut Vec<Finding>) {
     }
 }
 
+/// Turn an incoming JSON spec into a validated Manifest.
+///
+/// The old POST body was flat (`runtime`, `version`, `extensions` at the top
+/// level) and `ProjectService` reassembled it — wrongly for Node, which is
+/// CONFLICTS.md C-01. Here the payload IS the manifest, so there is nothing to
+/// reassemble and nothing to get wrong.
+pub fn parse_spec(value: &serde_json::Value, expected_name: &str) -> Result<Manifest> {
+    // `normalize_spec`, not `normalize`: an incoming spec is a JSON value with
+    // no meaningful key order, so the layout rule (W-01) is checked against the
+    // bytes `manifest::write` will actually produce.
+    let m = normalize_spec(value, expected_name);
+
+    if !m.valid {
+        return Err(
+            Error::new(Code::InvalidManifest, "the project definition is not valid")
+                .with_details(serde_json::json!({ "errors": m.errors })),
+        );
+    }
+    Ok(m)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2008,15 +2118,57 @@ pub fn to_json(manifest: &Manifest) -> String {
     let mut out = String::from("{\n");
     let mut lines: Vec<String> = Vec::new();
 
-    let quote = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
-
     lines.push(format!("  \"name\": {}", quote(&manifest.name)));
     if let Some(domain) = &manifest.domain {
         lines.push(format!("  \"domain\": {}", quote(domain)));
     }
     // Always explicit, even though readers default it — see CONFLICTS.md C-01.
     lines.push(format!("  \"runtime\": {}", quote(&manifest.runtime)));
+    emit_server(manifest, &mut lines);
 
+    // Every section below is written only when it has something to say, and
+    // in this order: W-01 reserves the end of the document for
+    // `php.extensions`, so everything that is not a runtime block goes first.
+    let sections = [
+        emit_aliases(manifest),
+        emit_lan_share(manifest),
+        emit_services(manifest),
+        emit_hooks(manifest),
+        emit_schedule(manifest),
+        emit_processes(manifest),
+        emit_commands(manifest),
+        emit_sidecars(manifest),
+        emit_components(manifest),
+        emit_providers(manifest),
+        emit_lang(manifest),
+        emit_node(manifest),
+        // The php block goes LAST because its `extensions` array must be the
+        // final key in the document (W-01).
+        emit_php(manifest),
+    ];
+    lines.extend(sections.into_iter().flatten());
+
+    out.push_str(&lines.join(",\n"));
+    out.push_str("\n}\n");
+    out
+}
+
+/// A JSON string literal.
+fn quote(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
+}
+
+/// Words as the inside of a JSON array, on one line.
+fn quote_all(words: &[String]) -> String {
+    words
+        .iter()
+        .map(|w| quote(w))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `server` and `document_root`, for a PHP project. Paired with [`read_server`].
+fn emit_server(manifest: &Manifest, lines: &mut Vec<String>) {
     if manifest.runtime == "php" {
         if let Some(server) = &manifest.server {
             // Canonical spelling only; `webserver` is read-support, not output.
@@ -2027,355 +2179,389 @@ pub fn to_json(manifest: &Manifest) -> String {
             quote(manifest.document_root.as_deref().unwrap_or("public"))
         ));
     }
+}
 
-    // Beside `domain`, which is what it extends — and, like `services`, before
-    // the runtime blocks: W-01 reserves the end of the document for
-    // `php.extensions`.
-    if !manifest.aliases.is_empty() {
-        let items: Vec<String> = manifest
-            .aliases
+/// `aliases`. Paired with [`read_aliases`].
+///
+/// Beside `domain`, which is what it extends — and, like `services`, before
+/// the runtime blocks: W-01 reserves the end of the document for
+/// `php.extensions`.
+fn emit_aliases(manifest: &Manifest) -> Option<String> {
+    if manifest.aliases.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = manifest
+        .aliases
+        .iter()
+        .map(|host| format!("    {}", quote(host)))
+        .collect();
+    Some(format!("  \"aliases\": [\n{}\n  ]", items.join(",\n")))
+}
+
+/// `lan_share`. Paired with [`read_lan_share`].
+///
+/// Written only when true, the way `aliases` is written only when non-empty:
+/// the absent key and `false` mean the same thing, and a manifest that gains
+/// a line saying "no" for every switch this app ever adds is one nobody can
+/// read. Written at all, though, and that is the point — this round-trips
+/// through `project_manifest_write` on every form save, so a field the
+/// serialiser did not know about would be silently dropped the first time
+/// somebody edited an unrelated setting.
+fn emit_lan_share(manifest: &Manifest) -> Option<String> {
+    manifest
+        .lan_share
+        .then(|| "  \"lan_share\": true".to_string())
+}
+
+/// `services`. Paired with [`read_services`].
+fn emit_services(manifest: &Manifest) -> Option<String> {
+    if manifest.services.is_empty() {
+        return None;
+    }
+    let items: Vec<String> = manifest
+        .services
+        .iter()
+        .map(|id| format!("    {}", quote(id)))
+        .collect();
+    Some(format!("  \"services\": [\n{}\n  ]", items.join(",\n")))
+}
+
+/// `hooks`. Paired with [`read_hooks`].
+///
+/// After `services` and before the runtime blocks, for the reason `aliases`
+/// is: W-01 reserves the end of the document for `php.extensions`, and a
+/// block written after it would trip the layout rule on a manifest that is
+/// otherwise fine.
+///
+/// Written at all because of the warning above `lan_share`: this text
+/// round-trips through `project_manifest_write` on every form save, and a
+/// field the serialiser does not know about is one that disappears the first
+/// time somebody edits an unrelated setting. Hooks disappearing silently
+/// would be a project that quietly stopped migrating on start.
+fn emit_hooks(manifest: &Manifest) -> Option<String> {
+    if manifest.hooks.is_empty() {
+        return None;
+    }
+    let mut groups: Vec<String> = Vec::new();
+    for event in crate::hooks::Event::ALL {
+        let steps = manifest.hooks.steps(event);
+        if steps.is_empty() {
+            continue;
+        }
+        let items: Vec<String> = steps
             .iter()
-            .map(|host| format!("    {}", quote(host)))
+            .map(|step| {
+                let argv: Vec<String> = step.argv.iter().map(|a| quote(a)).collect();
+                format!(
+                    "      {{ {}: [{}] }}",
+                    quote(step.kind.key()),
+                    argv.join(", ")
+                )
+            })
             .collect();
-        lines.push(format!("  \"aliases\": [\n{}\n  ]", items.join(",\n")));
+        groups.push(format!(
+            "    {}: [\n{}\n    ]",
+            quote(event.key()),
+            items.join(",\n")
+        ));
     }
+    Some(format!("  \"hooks\": {{\n{}\n  }}", groups.join(",\n")))
+}
 
-    // Written only when true, the way `aliases` is written only when non-empty:
-    // the absent key and `false` mean the same thing, and a manifest that gains
-    // a line saying "no" for every switch this app ever adds is one nobody can
-    // read. Written at all, though, and that is the point — this round-trips
-    // through `project_manifest_write` on every form save, so a field the
-    // serialiser did not know about would be silently dropped the first time
-    // somebody edited an unrelated setting.
-    if manifest.lan_share {
-        lines.push("  \"lan_share\": true".to_string());
+/// `schedule`. Paired with [`read_schedule`].
+///
+/// Here for the same reason the hooks block is written at all: this text is
+/// what `project_manifest_write` saves on every form save, so a field the
+/// serialiser does not know about is one that disappears the first time
+/// somebody edits an unrelated setting. A project quietly losing its nightly
+/// job is the same class of bug as one that quietly stopped migrating on
+/// start.
+fn emit_schedule(manifest: &Manifest) -> Option<String> {
+    if manifest.schedule.is_empty() {
+        return None;
     }
-
-    if !manifest.services.is_empty() {
-        let items: Vec<String> = manifest
-            .services
-            .iter()
-            .map(|id| format!("    {}", quote(id)))
-            .collect();
-        lines.push(format!("  \"services\": [\n{}\n  ]", items.join(",\n")));
-    }
-
-    // After `services` and before the runtime blocks, for the reason `aliases`
-    // is: W-01 reserves the end of the document for `php.extensions`, and a
-    // block written after it would trip the layout rule on a manifest that is
-    // otherwise fine.
-    //
-    // Written at all because of the warning above `lan_share`: this text
-    // round-trips through `project_manifest_write` on every form save, and a
-    // field the serialiser does not know about is one that disappears the first
-    // time somebody edits an unrelated setting. Hooks disappearing silently
-    // would be a project that quietly stopped migrating on start.
-    if !manifest.hooks.is_empty() {
-        let mut groups: Vec<String> = Vec::new();
-        for event in crate::hooks::Event::ALL {
-            let steps = manifest.hooks.steps(event);
-            if steps.is_empty() {
-                continue;
+    let items: Vec<String> = manifest
+        .schedule
+        .iter()
+        .map(|job| {
+            let mut fields = vec![
+                format!("\"label\": {}", quote(&job.label)),
+                format!("\"cron\": {}", quote(&job.cron)),
+                format!("\"exec\": [{}]", quote_all(&job.exec)),
+            ];
+            // Written only when false: on is the default, and a manifest
+            // full of restated defaults is one nobody reads.
+            if !job.enabled {
+                fields.push("\"enabled\": false".to_string());
             }
-            let items: Vec<String> = steps
-                .iter()
-                .map(|step| {
-                    let argv: Vec<String> = step.argv.iter().map(|a| quote(a)).collect();
-                    format!(
-                        "      {{ {}: [{}] }}",
-                        quote(step.kind.key()),
-                        argv.join(", ")
-                    )
-                })
-                .collect();
-            groups.push(format!(
-                "    {}: [\n{}\n    ]",
-                quote(event.key()),
-                items.join(",\n")
-            ));
-        }
-        lines.push(format!("  \"hooks\": {{\n{}\n  }}", groups.join(",\n")));
+            format!("    {{ {} }}", fields.join(", "))
+        })
+        .collect();
+    Some(format!("  \"schedule\": [\n{}\n  ]", items.join(",\n")))
+}
+
+/// `processes`. Paired with [`read_processes`].
+///
+/// For a process the container's supervisord runs. The loss would be the
+/// worst of the set: a queue worker silently absent from the next rebuild is
+/// exactly the failure this block exists to end.
+fn emit_processes(manifest: &Manifest) -> Option<String> {
+    if manifest.processes.is_empty() {
+        return None;
     }
+    let items: Vec<String> = manifest
+        .processes
+        .iter()
+        .map(|process| {
+            let mut fields = vec![format!("\"exec\": [{}]", quote_all(&process.exec))];
+            // Defaults stay out of the file, on the same terms as a job's
+            // `enabled`: a manifest full of restated defaults is one
+            // nobody reads.
+            if !process.enabled {
+                fields.push("\"enabled\": false".to_string());
+            }
+            if process.replicas != 1 {
+                fields.push(format!("\"replicas\": {}", process.replicas));
+            }
+            if process.stop_wait != crate::processes::DEFAULT_STOP_WAIT {
+                fields.push(format!("\"stopWait\": {}", process.stop_wait));
+            }
+            format!("    {}: {{ {} }}", quote(&process.id), fields.join(", "))
+        })
+        .collect();
+    Some(format!("  \"processes\": {{\n{}\n  }}", items.join(",\n")))
+}
 
-    // And here for the same reason the hooks block above is written at all:
-    // this text is what `project_manifest_write` saves on every form save, so
-    // a field the serialiser does not know about is one that disappears the
-    // first time somebody edits an unrelated setting. A project quietly losing
-    // its nightly job is the same class of bug as one that quietly stopped
-    // migrating on start.
-    if !manifest.schedule.is_empty() {
-        let items: Vec<String> = manifest
-            .schedule
-            .iter()
-            .map(|job| {
-                let argv: Vec<String> = job.exec.iter().map(|a| quote(a)).collect();
-                let mut fields = vec![
-                    format!("\"label\": {}", quote(&job.label)),
-                    format!("\"cron\": {}", quote(&job.cron)),
-                    format!("\"exec\": [{}]", argv.join(", ")),
-                ];
-                // Written only when false: on is the default, and a manifest
-                // full of restated defaults is one nobody reads.
-                if !job.enabled {
-                    fields.push("\"enabled\": false".to_string());
-                }
-                format!("    {{ {} }}", fields.join(", "))
-            })
-            .collect();
-        lines.push(format!("  \"schedule\": [\n{}\n  ]", items.join(",\n")));
+/// `commands`. Paired with [`read_commands`].
+///
+/// Here for exactly the reason the hooks block is: a field the serialiser
+/// does not know about is one that disappears the first time somebody changes
+/// an unrelated setting. A project quietly losing the command it runs every
+/// day is the same class of bug as one that quietly stopped migrating on
+/// start.
+fn emit_commands(manifest: &Manifest) -> Option<String> {
+    if manifest.commands.is_empty() {
+        return None;
     }
+    let items: Vec<String> = manifest
+        .commands
+        .iter()
+        .map(|(id, command)| {
+            let mut fields = vec![format!("\"exec\": [{}]", quote_all(&command.argv))];
+            if !command.about.is_empty() {
+                fields.push(format!("\"about\": {}", quote(&command.about)));
+            }
+            // Written only when true: `false` is the default and a
+            // manifest full of restated defaults is one nobody reads.
+            if command.interactive {
+                fields.push("\"interactive\": true".to_string());
+            }
+            format!("    {}: {{ {} }}", quote(id), fields.join(", "))
+        })
+        .collect();
+    Some(format!("  \"commands\": {{\n{}\n  }}", items.join(",\n")))
+}
 
-    // And here, for a process the container's supervisord runs. The loss
-    // would be the worst of the set: a queue worker silently absent from the
-    // next rebuild is exactly the failure this block exists to end.
-    if !manifest.processes.is_empty() {
-        let items: Vec<String> = manifest
-            .processes
-            .iter()
-            .map(|process| {
-                let argv: Vec<String> = process.exec.iter().map(|a| quote(a)).collect();
-                let mut fields = vec![format!("\"exec\": [{}]", argv.join(", "))];
-                // Defaults stay out of the file, on the same terms as a job's
-                // `enabled`: a manifest full of restated defaults is one
-                // nobody reads.
-                if !process.enabled {
-                    fields.push("\"enabled\": false".to_string());
-                }
-                if process.replicas != 1 {
-                    fields.push(format!("\"replicas\": {}", process.replicas));
-                }
-                if process.stop_wait != crate::processes::DEFAULT_STOP_WAIT {
-                    fields.push(format!("\"stopWait\": {}", process.stop_wait));
-                }
-                format!("    {}: {{ {} }}", quote(&process.id), fields.join(", "))
-            })
-            .collect();
-        lines.push(format!("  \"processes\": {{\n{}\n  }}", items.join(",\n")));
+/// `"env": { … }` on one line, for a sidecar or a provider.
+fn env_field(env: &std::collections::BTreeMap<String, String>) -> String {
+    let pairs: Vec<String> = env
+        .iter()
+        .map(|(k, v)| format!("{}: {}", quote(k), quote(v)))
+        .collect();
+    format!("\"env\": {{ {} }}", pairs.join(", "))
+}
+
+/// `sidecars`. Paired with [`read_sidecars`].
+///
+/// Here for the third time for the same reason: a field the serialiser does
+/// not know about disappears the first time somebody changes an unrelated
+/// setting. A project losing the search engine it declared is the same class
+/// of loss as one losing its commands.
+fn emit_sidecars(manifest: &Manifest) -> Option<String> {
+    if manifest.sidecars.is_empty() {
+        return None;
     }
+    let items: Vec<String> = manifest
+        .sidecars
+        .iter()
+        .map(|(id, sidecar)| {
+            let mut fields = vec![format!("\"image\": {}", quote(&sidecar.image))];
+            if !sidecar.about.is_empty() {
+                fields.push(format!("\"about\": {}", quote(&sidecar.about)));
+            }
+            if !sidecar.command.is_empty() {
+                fields.push(format!("\"command\": [{}]", quote_all(&sidecar.command)));
+            }
+            if !sidecar.env.is_empty() {
+                fields.push(env_field(&sidecar.env));
+            }
+            if !sidecar.volumes.is_empty() {
+                let volumes: Vec<String> = sidecar
+                    .volumes
+                    .iter()
+                    .map(|v| {
+                        format!(
+                            "{{ \"name\": {}, \"path\": {} }}",
+                            quote(&v.name),
+                            quote(&v.path)
+                        )
+                    })
+                    .collect();
+                fields.push(format!("\"volumes\": [{}]", volumes.join(", ")));
+            }
+            format!("    {}: {{ {} }}", quote(id), fields.join(", "))
+        })
+        .collect();
+    Some(format!("  \"sidecars\": {{\n{}\n  }}", items.join(",\n")))
+}
 
-    // And here for exactly the reason the hooks block above is: this text
-    // is what `project_manifest_write` saves on every form submission, so a
-    // field the serialiser does not know about is one that disappears the
-    // first time somebody changes an unrelated setting. A project quietly
-    // losing the command it runs every day is the same class of bug as one
-    // that quietly stopped migrating on start.
-    if !manifest.commands.is_empty() {
-        let items: Vec<String> = manifest
-            .commands
-            .iter()
-            .map(|(id, command)| {
-                let argv: Vec<String> = command.argv.iter().map(|a| quote(a)).collect();
-                let mut fields = vec![format!("\"exec\": [{}]", argv.join(", "))];
-                if !command.about.is_empty() {
-                    fields.push(format!("\"about\": {}", quote(&command.about)));
-                }
-                // Written only when true: `false` is the default and a
-                // manifest full of restated defaults is one nobody reads.
-                if command.interactive {
-                    fields.push("\"interactive\": true".to_string());
-                }
-                format!("    {}: {{ {} }}", quote(id), fields.join(", "))
-            })
-            .collect();
-        lines.push(format!("  \"commands\": {{\n{}\n  }}", items.join(",\n")));
+/// `components`. Paired with [`read_components`].
+///
+/// A fourth time, for the fourth declaration. A project losing the Go API it
+/// declared is the same class of loss as one losing its sidecar — and worse,
+/// because a component is a directory of code that stops being built rather
+/// than a container that stops starting.
+fn emit_components(manifest: &Manifest) -> Option<String> {
+    if manifest.components.is_empty() {
+        return None;
     }
+    let items: Vec<String> = manifest
+        .components
+        .iter()
+        .map(|(id, component)| {
+            let mut fields = vec![
+                format!("\"runtime\": {}", quote(&component.runtime)),
+                format!("\"path\": {}", quote(&component.path)),
+                format!("\"version\": {}", quote(&component.version)),
+                format!("\"start\": {}", quote(&component.start)),
+                format!("\"port\": {}", component.port),
+            ];
+            if let Some(domain) = &component.domain {
+                fields.push(format!("\"domain\": {}", quote(domain)));
+            }
+            if let Some(install) = &component.install {
+                fields.push(format!("\"install\": {}", quote(install)));
+            }
+            if let Some(build) = &component.build {
+                fields.push(format!("\"build\": {}", quote(build)));
+            }
+            format!("    {}: {{ {} }}", quote(id), fields.join(", "))
+        })
+        .collect();
+    Some(format!("  \"components\": {{\n{}\n  }}", items.join(",\n")))
+}
 
-    // Here for the third time for the same reason: a field the
-    // serialiser does not know about disappears the first time somebody
-    // changes an unrelated setting. A project losing the search engine it
-    // declared is the same class of loss as one losing its commands.
-    if !manifest.sidecars.is_empty() {
-        let items: Vec<String> = manifest
-            .sidecars
-            .iter()
-            .map(|(id, sidecar)| {
-                let mut fields = vec![format!("\"image\": {}", quote(&sidecar.image))];
-                if !sidecar.about.is_empty() {
-                    fields.push(format!("\"about\": {}", quote(&sidecar.about)));
-                }
-                if !sidecar.command.is_empty() {
-                    let argv: Vec<String> = sidecar.command.iter().map(|a| quote(a)).collect();
-                    fields.push(format!("\"command\": [{}]", argv.join(", ")));
-                }
-                if !sidecar.env.is_empty() {
-                    let pairs: Vec<String> = sidecar
-                        .env
-                        .iter()
-                        .map(|(k, v)| format!("{}: {}", quote(k), quote(v)))
-                        .collect();
-                    fields.push(format!("\"env\": {{ {} }}", pairs.join(", ")));
-                }
-                if !sidecar.volumes.is_empty() {
-                    let volumes: Vec<String> = sidecar
-                        .volumes
-                        .iter()
-                        .map(|v| {
-                            format!(
-                                "{{ \"name\": {}, \"path\": {} }}",
-                                quote(&v.name),
-                                quote(&v.path)
-                            )
-                        })
-                        .collect();
-                    fields.push(format!("\"volumes\": [{}]", volumes.join(", ")));
-                }
-                format!("    {}: {{ {} }}", quote(id), fields.join(", "))
-            })
-            .collect();
-        lines.push(format!("  \"sidecars\": {{\n{}\n  }}", items.join(",\n")));
+/// `providers`. Paired with [`read_providers`].
+///
+/// For the reason the blocks above give: a field the serialiser does not know
+/// about is one that disappears the first time somebody changes an unrelated
+/// setting. A project losing the recipe that fetches staging is the same
+/// class of loss as one losing its commands — and worse to notice, because
+/// the button it removes is one nobody presses daily.
+///
+/// Above the runtime blocks, like `sidecars`: W-01 reserves the end of the
+/// document for `php.extensions`.
+fn emit_providers(manifest: &Manifest) -> Option<String> {
+    if manifest.providers.is_empty() {
+        return None;
     }
+    let items: Vec<String> = manifest
+        .providers
+        .iter()
+        .map(|provider| {
+            let mut fields = vec![format!("\"image\": {}", quote(&provider.image))];
+            if let Some(about) = &provider.about {
+                fields.push(format!("\"about\": {}", quote(about)));
+            }
+            // Each direction only when it is offered: an empty `pull` is
+            // how a recipe says it does not fetch, and writing `[]` would
+            // turn that silence into a claim the reader has to interpret.
+            if !provider.pull.is_empty() {
+                fields.push(format!("\"pull\": [{}]", quote_all(&provider.pull)));
+            }
+            if !provider.push.is_empty() {
+                fields.push(format!("\"push\": [{}]", quote_all(&provider.push)));
+            }
+            if !provider.env.is_empty() {
+                fields.push(env_field(&provider.env));
+            }
+            // Names, never values — the whole point of the block. What
+            // these name lives in the OS keystore and is not in this file.
+            if !provider.secrets.is_empty() {
+                fields.push(format!("\"secrets\": [{}]", quote_all(&provider.secrets)));
+            }
 
-    // And a fourth time, for the fourth declaration. A project losing the Go
-    // API it declared is the same class of loss as one losing its sidecar —
-    // and worse, because a component is a directory of code that stops being
-    // built rather than a container that stops starting.
-    if !manifest.components.is_empty() {
-        let items: Vec<String> = manifest
-            .components
-            .iter()
-            .map(|(id, component)| {
-                let mut fields = vec![
-                    format!("\"runtime\": {}", quote(&component.runtime)),
-                    format!("\"path\": {}", quote(&component.path)),
-                    format!("\"version\": {}", quote(&component.version)),
-                    format!("\"start\": {}", quote(&component.start)),
-                    format!("\"port\": {}", component.port),
-                ];
-                if let Some(domain) = &component.domain {
-                    fields.push(format!("\"domain\": {}", quote(domain)));
-                }
-                if let Some(install) = &component.install {
-                    fields.push(format!("\"install\": {}", quote(install)));
-                }
-                if let Some(build) = &component.build {
-                    fields.push(format!("\"build\": {}", quote(build)));
-                }
-                format!("    {}: {{ {} }}", quote(id), fields.join(", "))
-            })
-            .collect();
-        lines.push(format!("  \"components\": {{\n{}\n  }}", items.join(",\n")));
+            format!("    {}: {{ {} }}", quote(&provider.name), fields.join(", "))
+        })
+        .collect();
+    Some(format!("  \"providers\": {{\n{}\n  }}", items.join(",\n")))
+}
+
+/// The block of a lang runtime, under the runtime's own key. Paired with
+/// [`read_lang`].
+fn emit_lang(manifest: &Manifest) -> Option<String> {
+    let lang = manifest.lang.as_ref()?;
+    let mut block = format!("  {}: {{\n", quote(&manifest.runtime));
+    let mut fields = vec![format!("    \"version\": {}", quote(&lang.version))];
+    if let Some(install) = &lang.install {
+        fields.push(format!("    \"install\": {}", quote(install)));
     }
-
-    // And here for the fourth time for the reason the three blocks above
-    // give: this text is what `project_manifest_write` saves on every form
-    // submission, so a field the serialiser does not know about is one that
-    // disappears the first time somebody changes an unrelated setting. A
-    // project losing the recipe that fetches staging is the same class of loss
-    // as one losing its commands — and worse to notice, because the button it
-    // removes is one nobody presses daily.
-    //
-    // Above the runtime blocks, like `sidecars`: W-01 reserves the end of the
-    // document for `php.extensions`.
-    if !manifest.providers.is_empty() {
-        let items: Vec<String> = manifest
-            .providers
-            .iter()
-            .map(|provider| {
-                let argv = |words: &[String]| -> String {
-                    words
-                        .iter()
-                        .map(|word| quote(word))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                };
-
-                let mut fields = vec![format!("\"image\": {}", quote(&provider.image))];
-                if let Some(about) = &provider.about {
-                    fields.push(format!("\"about\": {}", quote(about)));
-                }
-                // Each direction only when it is offered: an empty `pull` is
-                // how a recipe says it does not fetch, and writing `[]` would
-                // turn that silence into a claim the reader has to interpret.
-                if !provider.pull.is_empty() {
-                    fields.push(format!("\"pull\": [{}]", argv(&provider.pull)));
-                }
-                if !provider.push.is_empty() {
-                    fields.push(format!("\"push\": [{}]", argv(&provider.push)));
-                }
-                if !provider.env.is_empty() {
-                    let pairs: Vec<String> = provider
-                        .env
-                        .iter()
-                        .map(|(k, v)| format!("{}: {}", quote(k), quote(v)))
-                        .collect();
-                    fields.push(format!("\"env\": {{ {} }}", pairs.join(", ")));
-                }
-                // Names, never values — the whole point of the block. What
-                // these name lives in the OS keystore and is not in this file.
-                if !provider.secrets.is_empty() {
-                    fields.push(format!("\"secrets\": [{}]", argv(&provider.secrets)));
-                }
-
-                format!("    {}: {{ {} }}", quote(&provider.name), fields.join(", "))
-            })
-            .collect();
-        lines.push(format!("  \"providers\": {{\n{}\n  }}", items.join(",\n")));
+    if let Some(build) = &lang.build {
+        fields.push(format!("    \"build\": {}", quote(build)));
     }
+    fields.push(format!("    \"start\": {}", quote(&lang.start)));
+    fields.push(format!("    \"port\": {}", lang.port));
+    block.push_str(&fields.join(",\n"));
+    block.push_str("\n  }");
+    Some(block)
+}
 
-    if let Some(lang) = &manifest.lang {
-        let mut block = format!("  {}: {{\n", quote(&manifest.runtime));
-        let mut fields = vec![format!("    \"version\": {}", quote(&lang.version))];
-        if let Some(install) = &lang.install {
-            fields.push(format!("    \"install\": {}", quote(install)));
-        }
-        if let Some(build) = &lang.build {
-            fields.push(format!("    \"build\": {}", quote(build)));
-        }
-        fields.push(format!("    \"start\": {}", quote(&lang.start)));
-        fields.push(format!("    \"port\": {}", lang.port));
-        block.push_str(&fields.join(",\n"));
-        block.push_str("\n  }");
-        lines.push(block);
+/// `node`. Paired with [`read_node`].
+fn emit_node(manifest: &Manifest) -> Option<String> {
+    let node = manifest.node.as_ref()?;
+    let mut block = String::from("  \"node\": {\n");
+    let mut fields = vec![
+        format!("    \"version\": {}", quote(&node.version)),
+        format!("    \"install\": {}", quote(&node.install)),
+    ];
+    if let Some(build) = &node.build {
+        fields.push(format!("    \"build\": {}", quote(build)));
     }
-
-    if let Some(node) = &manifest.node {
-        let mut block = String::from("  \"node\": {\n");
-        let mut fields = vec![
-            format!("    \"version\": {}", quote(&node.version)),
-            format!("    \"install\": {}", quote(&node.install)),
-        ];
-        if let Some(build) = &node.build {
-            fields.push(format!("    \"build\": {}", quote(build)));
-        }
-        fields.push(format!("    \"start\": {}", quote(&node.start)));
-        fields.push(format!("    \"port\": {}", node.port));
-        // Only when named. Absent is not `"npm"` — it is "this project never
-        // asked", and writing a default here would turn every existing node
-        // manifest into one that enables Corepack the next time it is saved.
-        if let Some(pm) = &node.package_manager {
-            fields.push(format!("    \"package_manager\": {}", quote(pm)));
-        }
-        block.push_str(&fields.join(",\n"));
-        block.push_str("\n  }");
-        lines.push(block);
+    fields.push(format!("    \"start\": {}", quote(&node.start)));
+    fields.push(format!("    \"port\": {}", node.port));
+    // Only when named. Absent is not `"npm"` — it is "this project never
+    // asked", and writing a default here would turn every existing node
+    // manifest into one that enables Corepack the next time it is saved.
+    if let Some(pm) = &node.package_manager {
+        fields.push(format!("    \"package_manager\": {}", quote(pm)));
     }
+    block.push_str(&fields.join(",\n"));
+    block.push_str("\n  }");
+    Some(block)
+}
 
-    // The php block goes LAST because its `extensions` array must be the final
-    // key in the document (W-01).
-    if let Some(php) = &manifest.php {
-        let mut block = String::from("  \"php\": {\n");
-        block.push_str(&format!("    \"version\": {},\n", quote(&php.version)));
-        // Only when on. Off is the absence of the key, the way `lan_share` is:
-        // a manifest that gained a line saying "no" for every switch this app
-        // ever adds is one nobody can read. W-01 keeps `extensions` last, so
-        // this goes above it.
-        if php.xdebug {
-            block.push_str("    \"xdebug\": true,\n");
-        }
-        block.push_str("    \"extensions\": [\n");
-        let items: Vec<String> = php
-            .extensions
-            .iter()
-            .map(|e| format!("      {}", quote(e)))
-            .collect();
-        block.push_str(&items.join(",\n"));
-        block.push_str("\n    ]\n  }");
-        lines.push(block);
+/// `php`. Paired with [`read_php`]. Its `extensions` array must be the final
+/// key in the document (W-01).
+fn emit_php(manifest: &Manifest) -> Option<String> {
+    let php = manifest.php.as_ref()?;
+    let mut block = String::from("  \"php\": {\n");
+    block.push_str(&format!("    \"version\": {},\n", quote(&php.version)));
+    // Only when on. Off is the absence of the key, the way `lan_share` is:
+    // a manifest that gained a line saying "no" for every switch this app
+    // ever adds is one nobody can read. W-01 keeps `extensions` last, so
+    // this goes above it.
+    if php.xdebug {
+        block.push_str("    \"xdebug\": true,\n");
     }
-
-    out.push_str(&lines.join(",\n"));
-    out.push_str("\n}\n");
-    out
+    block.push_str("    \"extensions\": [\n");
+    let items: Vec<String> = php
+        .extensions
+        .iter()
+        .map(|e| format!("      {}", quote(e)))
+        .collect();
+    block.push_str(&items.join(",\n"));
+    block.push_str("\n    ]\n  }");
+    Some(block)
 }
 
 /// Write a manifest to `<project_dir>/stackvo.json`, refusing anything invalid.

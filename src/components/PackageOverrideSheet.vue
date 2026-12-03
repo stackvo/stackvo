@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { usePackageOverrides } from '@/composables/usePackageOverrides';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import SideSheet from '@/components/SideSheet.vue';
 
@@ -40,6 +40,7 @@ const model = defineModel({ type: Boolean, default: false });
 
 const { t } = useI18n();
 
+const overrides = usePackageOverrides();
 const files = ref([]);
 const error = ref(null);
 const busy = ref(false);
@@ -56,7 +57,7 @@ async function load() {
   busy.value = true;
   error.value = null;
   try {
-    files.value = asList(await api.packageFiles(props.service, props.version));
+    files.value = await overrides.files(props.service, props.version);
   } catch (e) {
     error.value = e;
     files.value = [];
@@ -95,13 +96,13 @@ async function run(action) {
 }
 
 async function take(path) {
-  landed.value = await run(() => api.packageOverride(props.service, props.version, path));
+  landed.value = await run(() => overrides.take(props.service, props.version, path));
 }
 
 async function revert(path) {
   confirming.value = null;
   landed.value = null;
-  await run(() => api.packageOverrideRevert(props.service, props.version, path));
+  await run(() => overrides.revert(props.service, props.version, path));
 }
 
 const kindIcon = (kind) =>

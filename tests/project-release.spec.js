@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Release pane, mounted, and the plan behind it.
@@ -18,29 +16,13 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { useRelease } = await import('@/composables/useRelease');
 const { i18n } = await import('@/i18n');
 const ReleasePane = (await import('@/components/project/ReleasePane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const PLAN = {
   tag: 'shop:1.4.0',
@@ -190,7 +172,7 @@ describe('the pane', () => {
   const open = () =>
     mount(
       { template: '<v-app><ReleasePane name="shop" /></v-app>', components: { ReleasePane } },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
 
   it('reads the plan for the project it was given', async () => {
@@ -235,7 +217,7 @@ describe('pushing a release', () => {
     replies.releaseBuild = CLEAN;
     const wrapper = mount(
       { template: '<v-app><ReleasePane name="shop" /></v-app>', components: { ReleasePane } },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
     await vi.waitFor(() => expect(wrapper.find('input').exists()).toBe(true));
 

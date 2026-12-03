@@ -45,6 +45,8 @@
 //! package with two versions, and if the capability path could not tell them
 //! apart the answer would have been wrong.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 fn fixtures() -> PathBuf {
@@ -259,8 +261,6 @@ const UNDATED: [&str; 10] = [
 
 #[test]
 fn every_competitive_claim_names_when_it_was_measured() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-
     // Words that only appear when a module is comparing itself to something
     // outside this repository.
     const COMPARATIVE: [&str; 4] = [
@@ -271,13 +271,7 @@ fn every_competitive_claim_names_when_it_was_measured() {
     ];
 
     let mut undated = Vec::new();
-    for entry in std::fs::read_dir(&root).expect("src/ is readable") {
-        let path = entry.expect("a directory entry").path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
-        }
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-
+    for (name, text) in common::modules() {
         // The module header only — a claim buried in a function body is not the
         // one a reader takes on trust.
         let header: String = text
@@ -285,12 +279,6 @@ fn every_competitive_claim_names_when_it_was_measured() {
             .take_while(|l| l.starts_with("//!") || l.trim().is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-
-        let name = path
-            .file_name()
-            .expect("a file name")
-            .to_string_lossy()
-            .to_string();
 
         if !COMPARATIVE.iter().any(|w| header.contains(w)) {
             assert!(

@@ -24,7 +24,7 @@
 //! STACKVO_ROOT=/tmp/fifty cargo run --release --example list_bench
 //! ```
 
-use stackvo_desktop_lib::{commands, engine, workspace};
+use stackvo_desktop_lib::{engine, inventory, workspace};
 use std::time::Instant;
 
 /// Enough runs for the median to mean something, few enough to stay quick.
@@ -41,7 +41,7 @@ async fn main() {
     // Once, unmeasured: the first call pays for the connection to the daemon
     // and for whatever the operating system has not cached yet, and a number
     // that includes it is a number about start-up rather than about this.
-    let _ = commands::list_projects(&root).await;
+    let _ = inventory::list_projects(&root).await;
 
     let mut whole = Vec::new();
     let mut engine_only = Vec::new();
@@ -49,7 +49,7 @@ async fn main() {
 
     for _ in 0..RUNS {
         let started = Instant::now();
-        match commands::list_projects(&root).await {
+        match inventory::list_projects(&root).await {
             Ok(projects) => {
                 count = projects.len();
                 whole.push(started.elapsed().as_secs_f64() * 1000.0);

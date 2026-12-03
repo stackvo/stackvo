@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useLocalApi } from '@/composables/useLocalApi';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import { useCopyTick } from '@/composables/useCopyTick';
@@ -31,12 +31,7 @@ import { useCopyTick } from '@/composables/useCopyTick';
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const status = ref({ running: false, address: null, tools: [] });
-const token = ref(null);
-const error = ref(null);
-const busy = ref(false);
-
-const running = computed(() => status.value.running);
+const { status, token, error, busy, running, refresh, start, stop } = useLocalApi();
 
 /** The whole request, ready to paste. Built from what is actually running. */
 const example = computed(() => {
@@ -49,46 +44,6 @@ const example = computed(() => {
     `  -d '{"tool":"${tool}"}'`,
   ].join('\n');
 });
-
-async function refresh() {
-  try {
-    status.value = await api.websurfaceStatus();
-    error.value = null;
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-async function start() {
-  busy.value = true;
-  try {
-    const bound = await api.websurfaceStart();
-    token.value = bound.token;
-    error.value = null;
-    await refresh();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function stop() {
-  busy.value = true;
-  try {
-    await api.websurfaceStop();
-    // Forgotten here as well as there. A token left on screen after the
-    // surface it opened is gone is a value somebody copies and then cannot
-    // work out why it is refused.
-    token.value = null;
-    error.value = null;
-    await refresh();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
 
 onMounted(refresh);
 </script>

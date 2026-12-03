@@ -93,31 +93,12 @@ pub struct Context {
 
 /// Which port a service answers on inside the network.
 ///
-/// The container port, not the published one. A table rather than a lookup into
-/// the package manifest because this has to work for a workspace whose
-/// catalogue has not been fetched — and because a wrong answer here is a
+/// The container port, not the published one. [`crate::config::SERVICE_PORTS`]
+/// rather than a lookup into the package manifest because this has to work for
+/// a workspace whose catalogue has not been fetched — and because a wrong answer here is a
 /// connection string that fails rather than a missing file.
 fn container_port(id: &str) -> Option<u16> {
-    Some(match id {
-        "mysql" | "mariadb" => 3306,
-        "postgres" => 5432,
-        "mongo" => 27017,
-        "redis" | "valkey" => 6379,
-        "memcached" => 11211,
-        "rabbitmq" => 5672,
-        "kafka" => 9092,
-        "elasticsearch" => 9200,
-        "meilisearch" => 7700,
-        "typesense" => 8108,
-        "minio" => 9000,
-        "mailhog" | "mailpit" => 1025,
-        "cassandra" => 9042,
-        "clickhouse" => 8123,
-        "solr" => 8983,
-        "mssql" => 1433,
-        "beanstalkd" => 11300,
-        _ => return None,
-    })
+    crate::config::service_ports(id)?.port
 }
 
 /// Build the context for one project.

@@ -67,6 +67,20 @@ pub fn available() -> bool {
         .any(|p| std::path::Path::new(p).is_file())
 }
 
+/// `git -C <dir>`, for a caller that waits on it synchronously.
+pub fn command(dir: &std::path::Path) -> std::process::Command {
+    let mut command = std::process::Command::new("git");
+    command.arg("-C").arg(dir);
+    command
+}
+
+/// `git` run in `dir`, for a caller on the async runtime.
+pub fn command_async(dir: &std::path::Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new("git");
+    command.current_dir(dir);
+    command
+}
+
 /// The name git itself would give the clone directory.
 fn dir_name(path: &str) -> Option<String> {
     let last = path
@@ -228,9 +242,7 @@ pub fn is_ignored(path: &std::path::Path) -> Option<bool> {
     }
     let dir = path.parent()?;
 
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let output = command(dir)
         .arg("check-ignore")
         .arg("--no-index")
         .arg("--quiet")

@@ -1,8 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
+import { mockIpc } from './support/ipc.js';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import { createI18n } from 'vue-i18n';
 import { axe } from 'vitest-axe';
 // The matcher ships from its own entry point, not the package root — the root
@@ -15,6 +13,7 @@ import SettingsSection from '@/components/SettingsSection.vue';
 import StatCard from '@/components/StatCard.vue';
 import en from '@/i18n/locales/en.js';
 import tr from '@/i18n/locales/tr.js';
+import { globalOptions, vuetify } from './support/mount.js';
 
 /**
  * Rules a machine can check, on components that are really mounted.
@@ -53,7 +52,6 @@ import tr from '@/i18n/locales/tr.js';
 
 expect.extend(matchers);
 
-const vuetify = createVuetify({ components, directives });
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en, tr } });
 
 /**
@@ -67,7 +65,7 @@ function render(component, options = {}) {
 
   return mount(component, {
     attachTo: host,
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions({ i18n }),
     ...options,
   });
 }
@@ -232,12 +230,9 @@ describe('axe over the pages that can be mounted', () => {
 
   it.each(PAGES)('%s has no violations', async (name) => {
     vi.resetModules();
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy({}, { get: () => () => Promise.resolve(replies[name]) }),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(new Proxy({}, { get: () => () => Promise.resolve(replies[name]) }))
+    );
     vi.doMock('@/lib/events', async (importOriginal) => ({
       ...(await importOriginal()),
       listenAll: async () => () => {},
@@ -320,7 +315,7 @@ describe('axe over the extracted project panes', () => {
           heatmap: [{ label: new Date('2026-08-06T00:00:00'), hours: Array(24).fill(5) }],
         },
         attachTo: host,
-        global: { plugins: [vuetify, i18n] },
+        global: globalOptions({ i18n }),
       }
     );
 
@@ -330,24 +325,23 @@ describe('axe over the extracted project panes', () => {
 
   it('ReleasePane has no violations', async () => {
     vi.resetModules();
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy(
-        {},
-        {
-          get: () => () =>
-            Promise.resolve({
-              tag: 'shop:1.4.0',
-              baseImage: 'php:8.3-fpm-alpine',
-              excluded: [['node_modules', 'rebuilt during the image build']],
-              warnings: ['no .dockerignore found'],
-              dockerfile: 'FROM php:8.3-fpm-alpine\n',
-            }),
-        }
-      ),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(
+        new Proxy(
+          {},
+          {
+            get: () => () =>
+              Promise.resolve({
+                tag: 'shop:1.4.0',
+                baseImage: 'php:8.3-fpm-alpine',
+                excluded: [['node_modules', 'rebuilt during the image build']],
+                warnings: ['no .dockerignore found'],
+                dockerfile: 'FROM php:8.3-fpm-alpine\n',
+              }),
+          }
+        )
+      )
+    );
     const ReleasePane = (await import('@/components/project/ReleasePane.vue')).default;
 
     const host = document.createElement('div');
@@ -359,7 +353,7 @@ describe('axe over the extracted project panes', () => {
         components: { ReleasePane },
         template: '<v-app><ReleasePane name="shop" /></v-app>',
       },
-      { attachTo: host, global: { plugins: [vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -399,12 +393,9 @@ describe('axe over the extracted project panes', () => {
     ],
   ])('%s has no violations', async (name, runtime, seed) => {
     vi.resetModules();
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy({}, { get: (_t, key) => () => Promise.resolve(seed[key]) }),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(new Proxy({}, { get: (_t, key) => () => Promise.resolve(seed[key]) }))
+    );
     const Pane = (await import(`@/components/project/${name}.vue`)).default;
 
     const host = document.createElement('div');
@@ -416,7 +407,7 @@ describe('axe over the extracted project panes', () => {
         components: { Pane },
         template: `<v-app><Pane name="shop" runtime="${runtime}" /></v-app>`,
       },
-      { attachTo: host, global: { plugins: [vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -489,12 +480,9 @@ describe('axe over the extracted project panes', () => {
     ],
   ])('%s has no violations', async (name, seed) => {
     vi.resetModules();
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy({}, { get: (_t, key) => () => Promise.resolve(seed[key]) }),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(new Proxy({}, { get: (_t, key) => () => Promise.resolve(seed[key]) }))
+    );
     const Pane = (await import(`@/components/project/${name}.vue`)).default;
 
     const host = document.createElement('div');
@@ -504,7 +492,7 @@ describe('axe over the extracted project panes', () => {
         components: { Pane },
         template: '<v-app><Pane name="shop" :running="true" /></v-app>',
       },
-      { attachTo: host, global: { plugins: [vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -544,7 +532,7 @@ describe('axe over the extracted project panes', () => {
           running: true,
         },
         attachTo: host,
-        global: { plugins: [vuetify, i18n] },
+        global: globalOptions({ i18n }),
       }
     );
 
@@ -581,12 +569,9 @@ describe('axe over the extracted project panes', () => {
     ],
   ])('%s has no violations', async (name, runtime, seed) => {
     vi.resetModules();
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy({}, { get: (_t, key) => () => Promise.resolve(seed[key]) }),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(new Proxy({}, { get: (_t, key) => () => Promise.resolve(seed[key]) }))
+    );
     const { createPinia } = await import('pinia');
     const Pane = (await import(`@/components/project/${name}.vue`)).default;
 
@@ -597,7 +582,7 @@ describe('axe over the extracted project panes', () => {
         components: { Pane },
         template: `<v-app><Pane name="shop" runtime="${runtime}" :running="true" /></v-app>`,
       },
-      { attachTo: host, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ pinia: createPinia(), i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -608,22 +593,21 @@ describe('axe over the extracted project panes', () => {
 
   it('DockerfilePane has no violations', async () => {
     vi.resetModules();
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy(
-        {},
-        {
-          get: () => () =>
-            Promise.resolve({
-              dockerfile: 'FROM php:8.3-fpm-alpine\nCOPY . /app\n',
-              matches: false,
-              differences: ['pdo_mysql is dropped by the Bash generator'],
-            }),
-        }
-      ),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(
+        new Proxy(
+          {},
+          {
+            get: () => () =>
+              Promise.resolve({
+                dockerfile: 'FROM php:8.3-fpm-alpine\nCOPY . /app\n',
+                matches: false,
+                differences: ['pdo_mysql is dropped by the Bash generator'],
+              }),
+          }
+        )
+      )
+    );
     const DockerfilePane = (await import('@/components/project/DockerfilePane.vue')).default;
 
     const host = document.createElement('div');
@@ -633,7 +617,7 @@ describe('axe over the extracted project panes', () => {
         components: { DockerfilePane },
         template: '<v-app><DockerfilePane name="shop" /></v-app>',
       },
-      { attachTo: host, global: { plugins: [vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -656,7 +640,7 @@ describe('axe over the extracted project panes', () => {
         template:
           '<v-app><ManifestPane name="shop" :dirty="true" model-value=\'{ "runtime": "php" }\' /></v-app>',
       },
-      { attachTo: host, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ pinia: createPinia(), i18n }) }
     );
 
     expect(await scan(wrapper)).toHaveNoViolations();
@@ -668,11 +652,8 @@ describe('axe over the extracted project panes', () => {
     // The rows carry a path in a `<code>` and two buttons whose only
     // distinguishing text is on the row above them — exactly the shape that
     // reads as a column of identical controls, so it is scanned with content.
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: {
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc({
         rulesStatus: async () => [
           {
             id: 'claude',
@@ -704,8 +685,8 @@ describe('axe over the extracted project panes', () => {
         ],
         rulesApply: vi.fn(),
         rulesRemove: vi.fn(),
-      },
-    }));
+      })
+    );
 
     const { createPinia } = await import('pinia');
     const AgentPane = (await import('@/components/project/AgentPane.vue')).default;
@@ -717,7 +698,7 @@ describe('axe over the extracted project panes', () => {
         components: { AgentPane },
         template: '<v-app><AgentPane name="shop" runtime="node" /></v-app>',
       },
-      { attachTo: host, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ pinia: createPinia(), i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -735,11 +716,8 @@ describe('axe over the extracted project panes', () => {
     vi.resetModules();
     // With a report in the table: the row's only distinguishing control is an
     // icon button, which is exactly the shape this file exists to catch.
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: {
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc({
         spxStatus: async () => ({
           supported: true,
           enabled: true,
@@ -779,8 +757,8 @@ describe('axe over the extracted project panes', () => {
         // mock being widened to a Proxy that answers everything.
         dbSnapshots: async () => [],
         captureStatus: async () => null,
-      },
-    }));
+      })
+    );
 
     const { createPinia } = await import('pinia');
     const SpxPane = (await import('@/components/project/SpxPane.vue')).default;
@@ -792,7 +770,7 @@ describe('axe over the extracted project panes', () => {
         components: { SpxPane },
         template: '<v-app><SpxPane name="shop" runtime="php" /></v-app>',
       },
-      { attachTo: host, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ pinia: createPinia(), i18n }) }
     );
     await new Promise((resolve) => setTimeout(resolve, 0));
     await wrapper.vm.$nextTick();
@@ -812,7 +790,7 @@ describe('axe over the extracted project panes', () => {
         components: { LogsPane },
         template: '<v-app><LogsPane :project="{ built: false }" name="shop" /></v-app>',
       },
-      { attachTo: host, global: { plugins: [vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ i18n }) }
     );
 
     expect(wrapper.text()).toContain(en.detail.notBuilt);
@@ -829,12 +807,9 @@ describe('axe over the extracted Settings panes', () => {
     Object.keys(replies).forEach((k) => delete replies[k]);
     Object.assign(replies, seed);
 
-    vi.doMock('@/lib/ipc', () => ({
-      StackvoError: class extends Error {},
-      call: vi.fn(),
-      asList: (value) => (Array.isArray(value) ? value : []),
-      api: new Proxy({}, { get: (_t, key) => () => Promise.resolve(replies[key]) }),
-    }));
+    vi.doMock('@/lib/ipc', () =>
+      mockIpc(new Proxy({}, { get: (_t, key) => () => Promise.resolve(replies[key]) }))
+    );
 
     const { createPinia } = await import('pinia');
     const pane = (await import(`@/components/settings/${name}.vue`)).default;
@@ -846,7 +821,7 @@ describe('axe over the extracted Settings panes', () => {
     // injected layout from it, and a pane that holds one throws without it.
     const wrapper = mount(
       { components: { Pane: pane }, template: '<v-app><Pane /></v-app>' },
-      { attachTo: host, global: { plugins: [createPinia(), vuetify, i18n] } }
+      { attachTo: host, global: globalOptions({ pinia: createPinia(), i18n }) }
     );
 
     await new Promise((resolve) => setTimeout(resolve, 0));

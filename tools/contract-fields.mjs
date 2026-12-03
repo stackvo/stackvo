@@ -743,8 +743,9 @@ export function compareType(name, contractShape, shape, shapes, types, subject =
 /**
  * The whole check: link, then compare.
  *
- * `sources` is `[{ file, text }]` for every Rust file that can carry a
- * command or a shape — flat under `src-tauri/src/`, as the crate is.
+ * `sources` is `[{ file, text }]` for every module that can carry a command
+ * or a shape — one per file under `src-tauri/src/`, with the command layer's
+ * directory as one `commands.rs` entry (`rust-sources.mjs`).
  */
 export function checkTypeFields(contract, sources) {
   const shapes = sources.flatMap(({ file, text }) => rustShapes(text, file));

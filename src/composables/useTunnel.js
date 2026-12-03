@@ -208,6 +208,9 @@ export function useTunnel(name) {
     }
   }
 
+  /** A URL — the tunnel's public one — in the system browser. */
+  const openInBrowser = (url) => api.openInBrowser(url);
+
   return {
     tunnel,
     providers,
@@ -229,5 +232,6 @@ export function useTunnel(name) {
     start,
     stop,
     saveToken,
+    openInBrowser,
   };
 }

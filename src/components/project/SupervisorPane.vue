@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
-import { stateColor, uptimeOf } from '@/composables/useSupervisors';
+import { stateColor, uptimeOf, useSupervisor } from '@/composables/useSupervisors';
+import { usePolling } from '@/composables/usePolling';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
@@ -42,26 +42,23 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const view = ref(null);
-const error = ref(null);
-const busy = ref(null);
-let timer = null;
+const {
+  view,
+  error,
+  busy,
+  daemonResult,
+  daemonBusy,
+  snapshot,
+  reach,
+  pending,
+  stale,
+  load,
+  control,
+  apply,
+  runDaemon,
+} = useSupervisor(toRef(props, 'name'));
 
-const snapshot = computed(() => view.value?.snapshot ?? null);
-const reach = computed(() => view.value?.reach ?? null);
-const pending = computed(() => view.value?.pending ?? []);
-const stale = computed(() => view.value?.stale ?? []);
-
-async function load() {
-  try {
-    view.value = await api.supervisorProject(props.name);
-    error.value = null;
-  } catch (e) {
-    view.value = null;
-    error.value = e;
-  }
-  return view.value;
-}
+const poller = usePolling(load, 5000);
 
 /**
  * Polled only while the container is up and answering. A timer against a
@@ -70,50 +67,17 @@ async function load() {
 watch(
   () => [props.name, props.running],
   async () => {
-    clearInterval(timer);
-    timer = null;
+    poller.stop();
     if (!props.running) {
       view.value = null;
       return;
     }
     await load();
-    if (reach.value === 'ok') timer = setInterval(load, 5000);
+    // `props.running` again: it may have changed while `load` was in flight.
+    if (reach.value === 'ok' && props.running) poller.start();
   },
   { immediate: true }
 );
-
-onUnmounted(() => clearInterval(timer));
-
-async function control(verb, target) {
-  busy.value = `${verb}:${target}`;
-  error.value = null;
-  try {
-    await api.supervisorControl(props.name, 'process', verb, target, undefined);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-    await load();
-  }
-}
-
-/**
- * Push what stackvo.json declares into the running daemon. The answer is the
- * same view `load` fetches, so the banner clears on the daemon's say-so
- * rather than on this pane's.
- */
-async function apply() {
-  busy.value = 'apply';
-  error.value = null;
-  try {
-    view.value = await api.supervisorApply(props.name);
-  } catch (e) {
-    error.value = e;
-    await load();
-  } finally {
-    busy.value = null;
-  }
-}
 
 /** Owned by the dialog, driven from here — this pane owns the rows. */
 const checkDialog = ref(null);
@@ -141,8 +105,6 @@ const DAEMON_VERBS = [
   { verb: 'stop-all', icon: 'mdi-stop', confirm: true },
   { verb: 'restart-all', icon: 'mdi-restart', confirm: true },
 ];
-const daemonResult = ref(null);
-const daemonBusy = ref(null);
 // The verb waiting on a confirmation, and whether the question is up. Two
 // refs and not one: the dialog closes itself *before* it says "confirm", so a
 // verb cleared on close would be gone by the time it was needed.
@@ -155,19 +117,6 @@ function ask(entry) {
     confirmOpen.value = true;
   } else {
     runDaemon(entry.verb);
-  }
-}
-
-async function runDaemon(verb) {
-  daemonBusy.value = verb;
-  error.value = null;
-  try {
-    daemonResult.value = await api.supervisorDaemon(props.name, verb);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    daemonBusy.value = null;
-    await load();
   }
 }
 </script>

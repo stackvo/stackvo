@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useQrCode } from '@/composables/useQrCode';
 
 /**
  * A QR code for one of the addresses this app hands out.
@@ -33,26 +33,7 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const symbol = ref(null);
-const failed = ref(false);
-
-watch(
-  () => props.text,
-  async (text) => {
-    symbol.value = null;
-    failed.value = false;
-    if (!text) return;
-    try {
-      symbol.value = await api.qrEncode(text);
-    } catch {
-      // A URL too long for the encoder is the only way this fails, and the
-      // address is on the screen beside it either way — so this says so
-      // quietly rather than raising an alert over a picture.
-      failed.value = true;
-    }
-  },
-  { immediate: true }
-);
+const { symbol, failed } = useQrCode(() => props.text);
 
 const QUIET = 4;
 

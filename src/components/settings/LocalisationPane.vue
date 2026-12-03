@@ -2,8 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppearanceStore } from '@/stores/appearance';
-import { i18n, loadLocalePacks, setLocale } from '@/i18n';
-import { api } from '@/lib/ipc';
+import { i18n, setLocale } from '@/i18n';
+import { useLocalePacks } from '@/composables/useLocalePacks';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 
 /**
@@ -30,10 +30,8 @@ const appearance = useAppearanceStore();
  * nothing to compare them against without a second copy of every string in the
  * app, which is exactly the duplication the tray catalogue exists to undo.
  */
-const packs = ref([]);
+const { packs, busy, packError, loadPacks, startPack: writePack, removePack } = useLocalePacks();
 const newTag = ref('');
-const busy = ref(false);
-const packError = ref(null);
 
 /**
  * The English catalogue a pack is measured against.
@@ -118,58 +116,9 @@ const options = computed(() => [
   ...packs.value.filter((p) => !p.broken).map((p) => ({ value: p.tag, title: p.label })),
 ]);
 
-async function loadPacks() {
-  try {
-    packs.value = (await api.localePacks()) ?? [];
-  } catch {
-    packs.value = [];
-  }
-}
-
-/**
- * Start a pack from the English catalogue.
- *
- * English, not a machine translation of it: a missing string that falls back
- * to English is honest, and a fabricated one is a sentence somebody has to
- * find and disbelieve. What the translator gets is every key with the original
- * beside it, which is what a translation file is.
- */
+/** Start a pack from the English catalogue; see `useLocalePacks` for why English. */
 async function startPack() {
-  busy.value = true;
-  packError.value = null;
-  try {
-    const tag = newTag.value.trim();
-    const messages = {
-      ...i18n.global.getLocaleMessage('en'),
-      // The pack names itself: this app cannot hold a label for a language it
-      // has never heard of, so the picker reads it out of the file.
-      language: { label: tag },
-    };
-    // `$vuetify` is the library's own catalogue and is not this app's to hand
-    // to a translator; it ships in Vuetify for dozens of languages already.
-    delete messages.$vuetify;
-    await api.localePackWrite(tag, messages);
-    newTag.value = '';
-    await loadPacks();
-    await loadLocalePacks();
-  } catch (e) {
-    packError.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function removePack(tag) {
-  busy.value = true;
-  try {
-    await api.localePackDelete(tag);
-    if (locale.value === tag) await setLocale('en');
-    await loadPacks();
-  } catch (e) {
-    packError.value = e;
-  } finally {
-    busy.value = false;
-  }
+  if (await writePack(newTag.value.trim())) newTag.value = '';
 }
 
 onMounted(loadPacks);

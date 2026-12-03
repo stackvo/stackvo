@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The PHP / runtime-defaults pane, mounted.
@@ -23,27 +21,12 @@ globalThis.visualViewport = undefined;
 
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get: (_t, name) => () => {
-        const reply = replies[name];
-        return typeof reply === 'function' ? reply() : Promise.resolve(reply);
-      },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpcReplies(replies));
 
 const { i18n } = await import('@/i18n');
 const PhpPane = (await import('@/components/settings/PhpPane.vue')).default;
 const { useEnvEditor, provideEnvEditor } = await import('@/composables/useEnvEditor');
 const { useCatalog } = await import('@/composables/useCatalog');
-
-const vuetify = createVuetify({ components, directives });
 
 const CATALOG = {
   runtimes: [
@@ -74,7 +57,7 @@ async function render() {
       },
       template: '<PhpPane />',
     },
-    { attachTo: host, global: { plugins: [vuetify, i18n] } }
+    { attachTo: host, global: globalOptions() }
   );
 
   await editor.loadDefaults();

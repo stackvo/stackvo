@@ -29,6 +29,8 @@
 //! rule false without changing a line of the contract, so both are checked
 //! here: the document's spelling, and the reason that spelling is correct.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -168,18 +170,7 @@ fn every_shape_this_app_serialises_is_renamed_to_camel_case() {
     let mut checked = 0usize;
     let exempt: BTreeSet<&str> = FILE_SHAPES.into_iter().collect();
 
-    let src = repo_root().join("src-tauri/src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&src)
-        .expect("src-tauri/src is readable")
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-        .collect();
-    files.sort();
-
-    for path in &files {
-        let text = std::fs::read_to_string(path).expect("a source file is readable");
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("?");
-
+    for (name, text) in &common::modules() {
         for (index, _) in text.match_indices("pub struct ") {
             // The attributes are the lines immediately above, back to the first
             // that is neither an attribute nor a doc comment.

@@ -2,7 +2,8 @@
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { getVersion } from '@tauri-apps/api/app';
-import { api } from '@/lib/ipc';
+import { useLicences } from '@/composables/useLicences';
+import { useOpener } from '@/composables/useOpener';
 
 /**
  * The About window.
@@ -15,6 +16,8 @@ import { api } from '@/lib/ipc';
  */
 
 const { t } = useI18n();
+const licenceText = useLicences();
+const { openInBrowser } = useOpener();
 
 const version = ref('');
 onMounted(async () => {
@@ -38,7 +41,7 @@ async function openLicences() {
   showLicences.value = true;
   if (licences.value) return;
   try {
-    licences.value = (await api.licencesNotice()) ?? '';
+    licences.value = await licenceText.notice();
     licencesError.value = !licences.value;
   } catch {
     // A build with no notice compiled in cannot happen — the file is
@@ -80,7 +83,7 @@ const LINKS = [
         variant="text"
         class="justify-start"
         :prepend-icon="l.icon"
-        @click="api.openInBrowser(l.url)"
+        @click="openInBrowser(l.url)"
       >
         {{ t(`about.links.${l.key}`) }}
         <v-spacer />

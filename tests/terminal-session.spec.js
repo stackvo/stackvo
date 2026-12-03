@@ -19,9 +19,8 @@ let listeners = {};
 let unlistened = 0;
 let openResult = 'pty-1';
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class StackvoError extends Error {},
-  api: {
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({
     ptyOpen: (...args) => {
       calls.push(['ptyOpen', ...args]);
       return typeof openResult === 'function' ? openResult() : Promise.resolve(openResult);
@@ -29,8 +28,8 @@ vi.mock('@/lib/ipc', () => ({
     ptyWrite: (...args) => (calls.push(['ptyWrite', ...args]), Promise.resolve()),
     ptyResize: (...args) => (calls.push(['ptyResize', ...args]), Promise.resolve()),
     ptyClose: (...args) => (calls.push(['ptyClose', ...args]), Promise.resolve()),
-  },
-}));
+  })
+);
 
 vi.mock('@/lib/events', () => ({
   listenAll: (names, handler) => {

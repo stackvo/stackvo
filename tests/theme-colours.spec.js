@@ -70,7 +70,7 @@ describe('the charts and the theme', () => {
    * card that is nothing but a field of colour.
    */
   it('draws the heat ramp out of the theme', () => {
-    const css = code('src/styles/project-panes.css');
+    const css = code('src/components/project/IndicatorPane.vue');
     const rules = [...css.matchAll(/\.heat-cell\.(l[0-4])\s*\{([^}]*)\}/g)];
 
     expect(rules.length, 'the five intensity bands are not where this expects them').toBe(5);

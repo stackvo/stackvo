@@ -1,12 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { createPinia } from 'pinia';
 import { i18n } from '@/i18n';
 import Market from '@/views/Market.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The market page, and the three states it has to tell apart.
@@ -57,7 +54,7 @@ const api = vi.hoisted(() => ({
   packageSeal: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }));
 
 // The detail sheet subscribes to `db:progress` on mount, and it is mounted with
@@ -69,8 +66,6 @@ vi.mock('@/lib/events', async (importOriginal) => ({
   listenAll: async () => () => {},
   listen: async () => () => {},
 }));
-
-const vuetify = createVuetify({ components, directives });
 
 const STATUS = {
   fetched: true,
@@ -213,7 +208,7 @@ const SERVICES = [
 function mountPage() {
   const app = mount(
     { components: { Page: Market }, template: '<v-app><Page /></v-app>' },
-    { global: { plugins: [createPinia(), vuetify, i18n] } }
+    { global: globalOptions({ pinia: true }) }
   );
   // The page itself, not the wrapper around it: every assertion below reaches
   // for `page.vm.catalogueTree` or `page.text()`, and both should mean Market.
@@ -574,7 +569,8 @@ describe('the market page', () => {
     expect(table.text(), 'the ports column is back').not.toContain('5672');
     expect(table.text()).toContain('rabbitmq-4');
 
-    const style = readFileSync('src/views/Market.vue', 'utf8');
+    // The table and its scoped rules moved out of the page together.
+    const style = readFileSync('src/components/market/MarketInstancesTable.vue', 'utf8');
     const rule =
       /\.instances-table :deep\(th\),\s*\.instances-table :deep\(td\)\s*\{([^}]*)\}/.exec(style);
     expect(rule, 'nothing stops the cells wrapping').not.toBeNull();
@@ -928,7 +924,7 @@ describe('writing a package', () => {
         components: { PackageAuthorDialog: component },
         template: '<v-app><PackageAuthorDialog :model-value="true" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] }, attachTo: document.body }
+      { global: globalOptions({ pinia: true }), attachTo: document.body }
     );
     await flushPromises();
   }

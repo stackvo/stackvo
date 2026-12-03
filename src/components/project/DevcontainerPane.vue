@@ -1,7 +1,7 @@
 <script setup>
-import { ref } from 'vue';
+import { toRef } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useDevcontainer } from '@/composables/useDevcontainer';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -29,41 +29,7 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const plan = ref(null);
-const busy = ref(false);
-const error = ref(null);
-const written = ref(null);
-const open = ref('');
-
-async function preview() {
-  busy.value = true;
-  error.value = null;
-  written.value = null;
-  try {
-    plan.value = await api.projectDevcontainerPlan(props.name);
-    // The first file open, so the pane arrives showing something rather than a
-    // list of names to press. `devcontainer.json` is the one a reader looks
-    // for; it is also the shortest.
-    open.value = plan.value.files.find((f) => f.path === 'devcontainer.json')?.path ?? '';
-  } catch (e) {
-    plan.value = null;
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function write() {
-  busy.value = true;
-  error.value = null;
-  try {
-    written.value = asList(await api.projectDevcontainerWrite(props.name));
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+const { plan, busy, error, written, open, preview, write } = useDevcontainer(toRef(props, 'name'));
 </script>
 
 <template>

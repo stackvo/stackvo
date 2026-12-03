@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { open } from '@tauri-apps/plugin-dialog';
-import { api } from '@/lib/ipc';
+import { useCatalogueSource } from '@/composables/useCatalogueSource';
+import { bytes } from '@/lib/format';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 
@@ -39,11 +40,18 @@ import SettingsGroup from '@/components/SettingsGroup.vue';
  */
 const { t } = useI18n();
 
-const status = ref(null);
-const policy = ref(null);
-const probe = ref(null);
-const busy = ref(null);
-const error = ref(null);
+const {
+  status,
+  policy,
+  probe,
+  bundled,
+  busy,
+  error,
+  load: loadSource,
+  test: testAddress,
+  use: refreshFrom,
+  writeBundle: writeBundleTo,
+} = useCatalogueSource();
 const address = ref('');
 
 const managed = computed(() => policy.value?.market ?? null);
@@ -61,46 +69,19 @@ const translated = computed(
 );
 
 async function load() {
-  error.value = null;
-  try {
-    status.value = await api.marketStatus();
-    policy.value = await api.policyStatus();
-    // Seeded with what is in force, so the common edit is a correction rather
-    // than retyping an address from memory.
-    address.value = bundle.value ?? mirror.value ?? current.value ?? '';
-  } catch (e) {
-    error.value = e;
-  }
+  // Seeded with what is in force, so the common edit is a correction rather
+  // than retyping an address from memory.
+  if (await loadSource()) address.value = bundle.value ?? mirror.value ?? current.value ?? '';
 }
 
 onMounted(load);
 
 async function test() {
   if (!address.value) return;
-  busy.value = 'probe';
-  error.value = null;
-  probe.value = null;
-  try {
-    probe.value = await api.marketProbe(address.value);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
+  await testAddress(address.value);
 }
 
-async function use() {
-  busy.value = 'refresh';
-  error.value = null;
-  try {
-    status.value = await api.marketRefresh(address.value);
-    probe.value = null;
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
+const use = () => refreshFrom(address.value);
 
 async function pickFolder() {
   const chosen = await open({ directory: true, multiple: false });
@@ -125,28 +106,15 @@ async function pickFolder() {
  * the way to discover that by having it refused, and a picker is the way to
  * make a new folder while choosing.
  */
-const bundled = ref(null);
-
 async function writeBundle() {
   const chosen = await open({ directory: true, multiple: false });
   if (typeof chosen !== 'string') return;
 
-  busy.value = 'bundle';
-  error.value = null;
-  bundled.value = null;
-  try {
-    bundled.value = await api.marketBundle(chosen);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
+  await writeBundleTo(chosen);
 }
 
-/** Whole mebibytes, one decimal — the number answers "will this fit". */
-const bundleSize = computed(() =>
-  bundled.value ? `${(bundled.value.bytes / (1024 * 1024)).toFixed(1)} MiB` : ''
-);
+/** One decimal — the number answers "will this fit". */
+const bundleSize = computed(() => (bundled.value ? bytes(bundled.value.bytes) : ''));
 </script>
 
 <template>

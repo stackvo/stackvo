@@ -14,7 +14,7 @@
 
 use crate::error::{Error, Result};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Distinguishes concurrent writers within this process; the pid distinguishes
@@ -28,6 +28,11 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// only atomic within a filesystem and the OS temp directory is routinely on a
 /// different one.
 pub fn write(path: &Path, contents: &str) -> Result<()> {
+    write_bytes(path, contents.as_bytes())
+}
+
+/// [`write`] for contents that are not text.
+pub fn write_bytes(path: &Path, contents: &[u8]) -> Result<()> {
     let dir = path.parent().ok_or_else(|| {
         Error::io(
             format!("writing {}", path.display()),
@@ -49,7 +54,7 @@ pub fn write(path: &Path, contents: &str) -> Result<()> {
     // rename over — or from — a file that still has an open handle.
     let write_result = (|| -> std::io::Result<()> {
         let mut file = std::fs::File::create(&temp)?;
-        file.write_all(contents.as_bytes())?;
+        file.write_all(contents)?;
         // Without this the rename can land while the data is still in the page
         // cache, which is exactly the crash window this function exists to
         // close.
@@ -69,6 +74,35 @@ pub fn write(path: &Path, contents: &str) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Suffix of the one copy [`rewrite_with_backup`] keeps beside a file.
+pub const BACKUP_SUFFIX: &str = ".stackvo-backup";
+
+/// `~/.cursor/mcp.json` → `~/.cursor/mcp.json.stackvo-backup`.
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(BACKUP_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// Read `path` (empty when missing), `edit` it, keep the old text beside it as
+/// `.stackvo-backup` and write the result atomically. No backup is written when
+/// there was nothing to lose: an empty backup reads as a file this app ate.
+pub fn rewrite_with_backup(path: &Path, edit: impl FnOnce(&str) -> Result<String>) -> Result<()> {
+    let existing = std::fs::read_to_string(path).unwrap_or_default();
+    let updated = edit(&existing)?;
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
+    }
+    if !existing.is_empty() {
+        let backup = backup_path(path);
+        std::fs::write(&backup, &existing)
+            .map_err(|e| Error::io(format!("writing {}", backup.display()), e))?;
+    }
+    write(path, &updated)
 }
 
 #[cfg(test)]
@@ -130,6 +164,20 @@ mod tests {
         let path = dir.join("nope").join("f.json");
 
         assert!(write(&path, "{}").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rewrite_keeps_one_backup_only_when_there_was_something() {
+        let dir = sandbox("backup");
+        let path = dir.join("rc");
+
+        rewrite_with_backup(&path, |old| Ok(format!("{old}one"))).unwrap();
+        assert!(!backup_path(&path).exists());
+
+        rewrite_with_backup(&path, |old| Ok(format!("{old}two"))).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "onetwo");
+        assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), "one");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

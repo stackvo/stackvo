@@ -1,11 +1,13 @@
 pub mod agentctx;
 pub mod agents;
+pub mod app_events;
 pub mod appdir;
 pub mod applog;
 pub mod apps;
 pub mod atomic;
 pub mod audit;
 pub mod authoring;
+pub mod background;
 pub mod bisect;
 pub mod boost;
 pub mod capture;
@@ -59,6 +61,7 @@ pub mod images;
 pub mod imports;
 pub mod inflight;
 pub mod instances;
+pub mod inventory;
 pub mod lan;
 pub mod landing;
 pub mod leaks;
@@ -75,6 +78,8 @@ pub mod menu;
 pub mod migrate;
 pub mod oauth;
 pub mod octane;
+pub mod ops;
+pub mod overlay;
 pub mod overrides;
 pub mod paths;
 pub mod perf;
@@ -83,6 +88,7 @@ pub mod pkg;
 pub mod policy;
 pub mod ports;
 pub mod preflight;
+pub mod prefs;
 pub mod preset;
 pub mod processes;
 pub mod profile;
@@ -107,6 +113,7 @@ pub mod site;
 pub mod skeleton;
 pub mod snapshot;
 pub mod spx;
+pub mod state;
 pub mod stats;
 pub mod stats_store;
 pub mod stripe;
@@ -129,7 +136,7 @@ pub mod workspace;
 pub mod worktree;
 pub mod xdebug;
 
-use commands::AppState;
+use state::AppState;
 
 /// The label Tauri gives the window declared in `tauri.conf.json`.
 ///
@@ -138,6 +145,64 @@ use commands::AppState;
 /// the guard below quietly stop guarding.
 pub const MAIN_WINDOW: &str = "main";
 use tauri::Manager;
+
+/// The window and the menu bar: labels, size, and whether it starts hidden.
+fn setup_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let handle = app.handle().clone();
+
+    // Localised from the same preference the tray reads, so the menu bar does
+    // not sit in English beside a Turkish window.
+    //
+    // These are the built-in two languages only, and deliberately: the webview
+    // has not booted yet, so the front end's catalog cannot have arrived. It
+    // replaces this the moment it does, through `tray_relabel` — which is what
+    // keeps a third language out of this file.
+    let labels = tray::menu_labels();
+    // From the config rather than spelled again here: the menu bar showing a
+    // different name from the bundle is how `stackvo-desktop` ended up in it.
+    let product = app
+        .config()
+        .product_name
+        .clone()
+        .unwrap_or_else(|| "StackVo".to_string());
+    app.set_menu(menu::build(&handle, &labels, &product)?)?;
+
+    // Fill the screen the window opened on.
+    //
+    // `"maximized": true` in the config did not do it, and paired with
+    // `"center": true` it produced the shape in the bug report: a window sized
+    // for the screen, then re-centred on the size it had before, hanging off
+    // the right edge. Both of those are gone.
+    //
+    // The work area rather than the monitor: on macOS the monitor includes the
+    // menu bar and the dock, and a window set to it sits underneath both.
+    // `maximize()` is the fallback for the case where no monitor answers — a
+    // window on no screen at all, which happens while displays are being
+    // reconfigured.
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+        match window.current_monitor() {
+            Ok(Some(monitor)) => {
+                let area = monitor.work_area();
+                let _ = window.set_position(area.position);
+                let _ = window.set_size(area.size);
+            }
+            _ => {
+                let _ = window.maximize();
+            }
+        }
+    }
+
+    // `startMinimized` has been in the preference defaults all along and was
+    // never read. With a tray that survives a window close, it finally has
+    // somewhere to start minimised *to*.
+    if commands::start_minimized() {
+        if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
+            let _ = window.hide();
+        }
+    }
+
+    Ok(())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -182,7 +247,7 @@ pub fn run() {
     // first and the stable one behind it for a beta install, the stable one
     // alone for everybody else. `channel.rs` has the reasoning.
     let mut context = tauri::generate_context!();
-    channel::configure(context.config_mut());
+    channel::configure(&mut context.config_mut().plugins.0);
 
     tauri::Builder::default()
         // A second launch focuses the existing window instead of opening a
@@ -210,66 +275,7 @@ pub fn run() {
             let handle = app.handle().clone();
 
             tray::build(&handle)?;
-
-            // The one background loop this feature has, and it is here rather
-            // than in a screen because that is the whole point of it: a
-            // notification matters when nobody is looking, and a poll that
-            // only runs while its page is open can only tell somebody what is
-            // already in front of them. It watches the servers that asked to
-            // be watched and nothing else.
-            supervisor::watch(handle.clone());
-
-            // Localised from the same preference the tray reads, so the menu
-            // bar does not sit in English beside a Turkish window.
-            //
-            // These are the built-in two languages only, and deliberately: the
-            // webview has not booted yet, so the front end's catalog cannot have
-            // arrived. It replaces this the moment it does, through
-            // `tray_relabel` — which is what keeps a third language out of this
-            // file.
-            let labels = tray::menu_labels();
-            // From the config rather than spelled again here: the menu bar showing a
-            // different name from the bundle is how `stackvo-desktop` ended up in it.
-            let product = app
-                .config()
-                .product_name
-                .clone()
-                .unwrap_or_else(|| "StackVo".to_string());
-            app.set_menu(menu::build(&handle, &labels, &product)?)?;
-
-            // Fill the screen the window opened on.
-            //
-            // `"maximized": true` in the config did not do it, and paired with
-            // `"center": true` it produced the shape in the bug report: a
-            // window sized for the screen, then re-centred on the size it had
-            // before, hanging off the right edge. Both of those are gone.
-            //
-            // The work area rather than the monitor: on macOS the monitor
-            // includes the menu bar and the dock, and a window set to it sits
-            // underneath both. `maximize()` is the fallback for the case where
-            // no monitor answers — a window on no screen at all, which happens
-            // while displays are being reconfigured.
-            if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                match window.current_monitor() {
-                    Ok(Some(monitor)) => {
-                        let area = monitor.work_area();
-                        let _ = window.set_position(area.position);
-                        let _ = window.set_size(area.size);
-                    }
-                    _ => {
-                        let _ = window.maximize();
-                    }
-                }
-            }
-
-            // `startMinimized` has been in the preference defaults all along
-            // and was never read. With a tray that survives a window close, it
-            // finally has somewhere to start minimised *to*.
-            if commands::start_minimized() {
-                if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-                    let _ = window.hide();
-                }
-            }
+            setup_window(app)?;
 
             // Watch the selected checkout. `workspace_set` retargets this
             // handle, so changing the workspace moves the watcher with it
@@ -277,126 +283,14 @@ pub fn run() {
             let watcher = watcher::Handle::new();
             {
                 let state = app.state::<AppState>();
-                let root = commands::recover(&state.workspace).require_root().ok();
-                watcher.retarget(&handle, root);
+                let root = state::recover(&state.workspace).require_root().ok();
+                watcher.retarget(&app_events::watcher_reporter(&handle), root);
             }
             app.manage(watcher);
 
-            // Answer for this workspace's names, if the machine is already
-            // asking us for them.
-            //
-            // On its own thread rather than inline: the sockets bind in
-            // microseconds, but the check in front of them reads a file — and
-            // on Windows asks the NRPT, which spawns PowerShell — and none of
-            // that belongs in front of the first frame.
-            let dns_handle = handle.clone();
-            std::thread::spawn(move || commands::start_dns_if_configured(&dns_handle));
-
-            // Scheduled database snapshots.
-            //
-            // A five-minute tick rather than a timer set to the interval: the
-            // machine sleeps, and a `sleep(24h)` started before the lid closed
-            // fires a day late. Each tick asks when the last automatic snapshot
-            // was taken and compares it with the clock, so a laptop that was
-            // shut for three days owes one snapshot rather than three.
-            //
-            // Does nothing at all unless a schedule has been chosen, which is
-            // the default — see `snapshot_settings`.
-            let backup_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    // Before the first check, not after: the app has just
-                    // started, the engine may not be up yet, and a dump racing
-                    // the stack's own boot is a failed one.
-                    tokio::time::sleep(std::time::Duration::from_secs(300)).await;
-                    commands::run_due_snapshots(&backup_handle).await;
-                }
-            });
-
-            // Slow tray refresh. Deliberately lazy: this is a glanceable
-            // summary, not a dashboard, and hammering the daemon from a
-            // background timer would be rude.
-            let tray_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tray::refresh(tray_handle.clone()).await;
-                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                }
-            });
-
-            // Push, not poll. The engine broadcasts container transitions and
-            // its own availability; listening beats refetching on a timer, and
-            // it is what lets the UI react to a container dying on its own.
-            let events_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                let mut last_reachable: Option<bool> = None;
-                loop {
-                    let status = engine::status().await;
-                    if last_reachable != Some(status.reachable) {
-                        last_reachable = Some(status.reachable);
-                        // "Docker was down at 14:02 and back at 14:05" answers
-                        // most of the reports that arrive as "it stopped working".
-                        tracing::info!(
-                            reachable = status.reachable,
-                            socket = ?status.socket_path,
-                            error = ?status.error,
-                            "engine reachability changed"
-                        );
-                        events::emit(&events_handle, "engine:status_changed", status.clone());
-                    }
-
-                    if status.reachable {
-                        let emitter = events_handle.clone();
-                        // Returns when the connection drops — normal on a
-                        // Docker restart, so we simply reconnect below.
-                        let _ = engine::watch_container_events(move |name, action, running| {
-                            let id = name
-                                .strip_prefix(engine::CONTAINER_PREFIX)
-                                .unwrap_or(&name)
-                                .to_string();
-                            events::emit(
-                                &emitter,
-                                "container:state_changed",
-                                serde_json::json!({
-                                    "name": name, "id": id,
-                                    "state": action, "running": running
-                                }),
-                            );
-                        })
-                        .await;
-                    }
-
-                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                }
-            });
-
-            // Per-container history, so a freshly opened detail view has a
-            // sparkline instead of a single point. The web UI sampled this too,
-            // but kept it in the dashboard container, so it died on restart.
-            //
-            // The interval follows the window: nobody is reading a sparkline
-            // that is not on screen, and this was the app's only unattended
-            // recurring call to the daemon. See `stats_sample_interval` for why
-            // it slows down rather than stopping.
-            let stats_handle = handle.clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    commands::sample_container_stats(&stats_handle).await;
-
-                    // A window that cannot be asked is treated as visible. The
-                    // failure mode of guessing the other way is a sparkline
-                    // that quietly samples five times too slowly for the life
-                    // of the process, which nothing would report.
-                    let visible = stats_handle
-                        .get_webview_window(MAIN_WINDOW)
-                        .map(|w| {
-                            w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false)
-                        })
-                        .unwrap_or(true);
-
-                    tokio::time::sleep(commands::stats_sample_interval(visible)).await;
-                }
-            });
+            // The supervisor watch, the DNS responder, scheduled snapshots, the
+            // tray refresh, the engine's event stream and the stats sampler.
+            background::spawn_background_jobs(&handle);
 
             Ok(())
         })
@@ -433,7 +327,7 @@ pub fn run() {
                         // The front end owns the dialog: it has to offer
                         // "remember this", and a remembered choice is the same
                         // preference the Settings page edits.
-                        events::emit(&window.app_handle().clone(), "app:close_requested", ());
+                        app_events::emit(&window.app_handle().clone(), "app:close_requested", ());
                         return;
                     }
 
@@ -448,7 +342,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            // Phase 1 — reads
+            // Workspace, engine, catalogue and configuration, mostly reads
             commands::workspace_get,
             commands::workspace_set,
             commands::bootstrap_complete,
@@ -485,7 +379,7 @@ pub fn run() {
             commands::stripe_status,
             commands::worker_options,
             commands::worker_status,
-            // Phase 2 — mutations
+            // Mutations — lifecycle, settings and service data
             commands::docker_prune,
             commands::mail_delete,
             commands::mail_search,
@@ -589,7 +483,7 @@ pub fn run() {
             commands::generate_run,
             commands::compose_up,
             commands::compose_down,
-            // Phase 3 — desktop integration
+            // Desktop integration — idle projects, databases, hosts, terminals
             commands::projects_idle,
             commands::projects_suspend_idle,
             commands::db_instances,
@@ -704,7 +598,7 @@ pub fn run() {
             commands::pty_close,
             commands::cert_trust_in_terminal,
             commands::terminal_open_external,
-            // Gap fill — declared in the contract from Phase 0, implemented now
+            // Projects, imports, editors, updates, policy, secrets and agents
             commands::workspace_pick,
             commands::project_get,
             commands::project_validate,

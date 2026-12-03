@@ -1,11 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { mount } from '@vue/test-utils';
+import { globalOptions } from './support/mount.js';
 import { createPinia, setActivePinia } from 'pinia';
-import { createRouter, createMemoryHistory } from 'vue-router';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 
 /**
  * `Settings.vue`, mounted — the finish line of the pane split.
@@ -32,20 +29,7 @@ globalThis.visualViewport = undefined;
 
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get: (_t, name) => () => {
-        const reply = replies[name];
-        return typeof reply === 'function' ? reply() : Promise.resolve(reply);
-      },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpcReplies(replies));
 
 vi.mock('@/lib/events', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -69,8 +53,6 @@ vi.mock('@/lib/updates', async (importOriginal) => ({
 
 const { i18n } = await import('@/i18n');
 const Settings = (await import('@/views/Settings.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 /** Every section the rail offers, read from the view rather than transcribed. */
 const SECTIONS = [
@@ -98,17 +80,7 @@ async function render() {
     { components: { Settings }, template: '<v-app><Settings /></v-app>' },
     {
       attachTo: host,
-      global: {
-        plugins: [
-          pinia,
-          createRouter({
-            history: createMemoryHistory(),
-            routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
-          }),
-          vuetify,
-          i18n,
-        ],
-      },
+      global: globalOptions({ pinia, router: true }),
     }
   );
 
@@ -190,9 +162,15 @@ describe('the settings view', () => {
     await wrapper.vm.$nextTick();
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    // Each rail group is its own chunk, so a pane arrives once its import has
+    // resolved rather than on the tick the tab changed.
     const DomainPane = (await import('@/components/settings/DomainPane.vue')).default;
+    await vi.waitFor(() =>
+      expect(wrapper.findComponent(DomainPane).exists(), 'the domain pane did not render').toBe(
+        true
+      )
+    );
     const domain = wrapper.findComponent(DomainPane);
-    expect(domain.exists(), 'the domain pane did not render').toBe(true);
     domain.vm.edit('DEFAULT_TLD_SUFFIX', 'stackvo.test');
 
     view(wrapper).tab = 'php';
@@ -200,8 +178,10 @@ describe('the settings view', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const PhpPane = (await import('@/components/settings/PhpPane.vue')).default;
+    await vi.waitFor(() =>
+      expect(wrapper.findComponent(PhpPane).exists(), 'the php pane did not render').toBe(true)
+    );
     const php = wrapper.findComponent(PhpPane);
-    expect(php.exists(), 'the php pane did not render').toBe(true);
     expect(
       php.vm.effective('DEFAULT_TLD_SUFFIX'),
       'the two panes kept separate diffs over one file'

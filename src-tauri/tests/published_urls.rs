@@ -31,6 +31,8 @@
 //! ignore. What is checkable offline is which repository the URL names, and
 //! that is the half that was wrong both times.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -174,24 +176,9 @@ fn slugs(text: &str) -> Vec<(usize, String)> {
 /// Every file that can carry one: the crate's own sources and its Tauri
 /// configuration.
 fn sources() -> Vec<(String, String)> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("src/ is readable")
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-        .collect();
-    files.sort();
-
-    let mut out: Vec<(String, String)> = files
+    let mut out: Vec<(String, String)> = common::modules()
         .into_iter()
-        .map(|path| {
-            let text = std::fs::read_to_string(&path).expect("a source file is readable");
-            let name = format!(
-                "src-tauri/src/{}",
-                path.file_name().and_then(|s| s.to_str()).unwrap_or("?")
-            );
-            (name, production_regions(&text))
-        })
+        .map(|(name, text)| (format!("src-tauri/src/{name}"), production_regions(&text)))
         .collect();
 
     out.push((

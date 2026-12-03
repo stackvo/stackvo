@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Runtime section, which is two panes that never appear together: a Node
@@ -19,23 +17,9 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { useDevServer } = await import('@/composables/useDevServer');
 const { usePhpIni, PHP_INI_FIELDS } = await import('@/composables/usePhpIni');
@@ -44,7 +28,6 @@ const DevServerPane = (await import('@/components/project/DevServerPane.vue')).d
 const PhpIniPane = (await import('@/components/project/PhpIniPane.vue')).default;
 const PerfPane = (await import('@/components/project/PerfPane.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
 const ref = (value) => ({ value });
 
 const DEV = {
@@ -251,7 +234,7 @@ describe('the panes', () => {
         components: { Pane },
         template: `<v-app><Pane name="shop" runtime="${runtime}" /></v-app>`,
       },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
 
   it('DevServerPane shows the snippet a Vite config needs', async () => {
@@ -331,7 +314,7 @@ describe('the performance layer', () => {
         template: '<v-app><PerfPane name="shop" :runtime="rt" /></v-app>',
         data: () => ({ rt: runtime }),
       },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
     await flushPromises();
     return wrapper;

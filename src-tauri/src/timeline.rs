@@ -302,6 +302,40 @@ fn summarise_dump(event: &crate::debugbridge::Event) -> String {
     }
 }
 
+/// The command's logic, free of Tauri `State`.
+///
+/// Split out for the same reason `verify_generator` was: a second caller that
+/// needs the same answer must not reimplement it. The MCP server is that
+/// caller — the axis is one of the four instruments an assistant could not
+/// reach — and a copy of these twenty lines in `mcp.rs` would be a copy that
+/// answers a slightly different question by next release.
+pub async fn build_timeline(
+    root: &std::path::Path,
+    project: &str,
+    service: Option<&str>,
+) -> crate::error::Result<Timeline> {
+    let root = root.to_path_buf();
+    let dumps = crate::debugbridge::read_events(&root, project);
+
+    let (queries, recording) = match service {
+        Some(service) => match crate::querylog::read(&root, service).await {
+            Ok(session) => (session.entries, session.recording),
+            // A database that cannot be reached is not a reason to withhold the
+            // dumps: half a timeline is worth more than an error page, and the
+            // screen says the query half is absent.
+            Err(_) => (Vec::new(), false),
+        },
+        None => (Vec::new(), false),
+    };
+
+    // Best effort, and deliberately not a reason to fail: a catcher that is not
+    // running is a common state and half a timeline is worth more than an error
+    // page. The same rule the query half follows two lines up.
+    let mail = crate::mail::messages(&root, 100).await.unwrap_or_default();
+
+    Ok(build(&dumps, &queries, &mail, recording))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

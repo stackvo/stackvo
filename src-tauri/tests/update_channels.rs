@@ -248,14 +248,15 @@ fn the_switch_writes_the_key_the_launch_reads() {
         updates.contains(&format!("CHANNEL_PREFERENCE = '{PREFERENCE}'")),
         "src/lib/updates.js does not spell the preference `{PREFERENCE}`"
     );
-    let settings = read("src/views/Settings.vue");
+    let settings = read("src/composables/useUpdater.js");
     assert!(
         settings.contains("CHANNEL_PREFERENCE") && settings.contains("channelOf("),
-        "Settings.vue does not save the channel through the shared constant, or \
+        "useUpdater.js does not save the channel through the shared constant, or \
          does not hand the channel to the check"
     );
     assert!(
-        read("src-tauri/src/lib.rs").contains("channel::configure(context.config_mut())"),
+        read("src-tauri/src/lib.rs")
+            .contains("channel::configure(&mut context.config_mut().plugins.0)"),
         "lib.rs no longer chooses the endpoint list before the plugin is built, \
          so the preference is read by nothing"
     );

@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
 import { useCopyTick } from '@/composables/useCopyTick';
+import { useStripe } from '@/composables/useStripe';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -31,68 +31,9 @@ const props = defineProps({
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const status = ref(null);
-const key = ref('');
-const path = ref('/stripe/webhook');
-const busy = ref(false);
-const error = ref(null);
-
-const listener = computed(() => status.value);
-
-async function load() {
-  try {
-    const all = asList(await api.stripeStatus());
-    status.value = all.find((s) => s.project === props.name) ?? null;
-  } catch (e) {
-    status.value = null;
-  }
-}
-
-async function saveKey(value) {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.stripeKeySet(props.name, value);
-    key.value = '';
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function start() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.stripeStart(props.name, path.value, []);
-    // The signing secret appears in the log a moment after the container is
-    // up, so the first read is usually empty — the same shape the tunnel's
-    // URL has, and polled for the same reason.
-    for (let i = 0; i < 10 && !status.value?.signingSecret; i += 1) {
-      await new Promise((r) => setTimeout(r, 1000));
-      await load();
-    }
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function stop() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.stripeStop(props.name);
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+const { key, path, busy, error, listener, load, saveKey, start, stop } = useStripe(
+  toRef(props, 'name')
+);
 
 watch(() => props.name, load, { immediate: true });
 </script>

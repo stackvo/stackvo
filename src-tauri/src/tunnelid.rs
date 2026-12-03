@@ -84,6 +84,11 @@ use std::path::{Path, PathBuf};
 /// itself, so the container is `stackvo-tunnel-guard-<project>`.
 pub const GUARD_ID_PREFIX: &str = "tunnel-guard-";
 
+/// The family every guard belongs to.
+pub const GUARD: crate::engine::Sidecar = crate::engine::Sidecar {
+    prefix: GUARD_ID_PREFIX,
+};
+
 /// The label a guard carries its project in.
 ///
 /// The label and not the name is what [`crate::tunnel::status_all`] tells a
@@ -116,7 +121,7 @@ const SCHEMA_VERSION: u64 = 1;
 
 /// The guard's engine-facing id for one project.
 pub fn guard_id(project: &str) -> String {
-    format!("{GUARD_ID_PREFIX}{project}")
+    GUARD.id(project)
 }
 
 /// The keystore entry this project's tunnel credential is kept under.
@@ -128,7 +133,7 @@ pub fn guard_id(project: &str) -> String {
 /// every project would mean the link handed to a designer for one site is a
 /// working password for every other site on the laptop.
 pub fn secret_name(project: &str) -> String {
-    format!("tunnel-auth:{project}")
+    crate::secrets::scoped_entry("tunnel-auth", project)
 }
 
 /// The credential a visitor has to present.
@@ -444,7 +449,7 @@ pub fn guard_args(
         "run",
         "-d",
         "--name",
-        &format!("stackvo-{}", guard_id(project)),
+        &GUARD.container_name(project),
         "--network",
         network,
         "--label",

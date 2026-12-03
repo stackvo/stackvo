@@ -2,11 +2,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createPinia } from 'pinia';
 import { createRouter, createMemoryHistory } from 'vue-router';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The shell renders what it claims to render.
@@ -49,31 +46,27 @@ const ipc = vi.hoisted(() => ({ preflight: null }));
  */
 const calls = vi.hoisted(() => ({}));
 
-vi.mock('@/lib/ipc', () => ({
-  // The real guard, not a stub — see views-render.spec.js.
-  asList: (value) => (Array.isArray(value) ? value : []),
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_target, name) =>
-        (...args) => {
-          // `api.hostsMissingCore` → `hosts_missing_core`, the name the stub
-          // table is keyed by and the one the Rust side registers.
-          const command = String(name).replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
-          if (calls[command]) return Promise.resolve(calls[command](...args));
-          return Promise.resolve(command === 'preflight' ? ipc.preflight : null);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc(
+    new Proxy(
+      {},
+      {
+        get:
+          (_target, name) =>
+          (...args) => {
+            // `api.hostsMissingCore` → `hosts_missing_core`, the name the stub
+            // table is keyed by and the one the Rust side registers.
+            const command = String(name).replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+            if (calls[command]) return Promise.resolve(calls[command](...args));
+            return Promise.resolve(command === 'preflight' ? ipc.preflight : null);
+          },
+      }
+    )
+  )
+);
 
 const { default: App } = await import('@/App.vue');
 const { i18n } = await import('@/i18n');
-
-const vuetify = createVuetify({ components, directives });
 
 /**
  * Every shell this file has mounted and not yet taken down.
@@ -103,8 +96,9 @@ function mountShell() {
   });
 
   const shell = mount(App, {
-    global: {
-      plugins: [createPinia(), router, vuetify, i18n],
+    global: globalOptions({
+      pinia: true,
+      router,
       stubs: {
         // Dialogs teleport to body and are not what this file is about.
         TerminalPanel: true,
@@ -112,7 +106,7 @@ function mountShell() {
         CloseDialog: true,
         OperationConsole: true,
       },
-    },
+    }),
   });
 
   shells.push(shell);
@@ -846,7 +840,9 @@ describe('the command palette shortcut', () => {
 
     await key({ key: 'k', metaKey: true });
     expect(shell.vm.paletteOpen).toBe(true);
-    expect(document.querySelector('.palette-input')).not.toBe(null);
+    // The palette is its own chunk, mounted on first open, so its markup
+    // arrives once the import has resolved rather than on the same tick.
+    await vi.waitFor(() => expect(document.querySelector('.palette-input')).not.toBe(null));
 
     // Asserted on the flag rather than the markup: `v-dialog` leaves the card
     // in the document while its transition runs, so a DOM check here would be
@@ -856,12 +852,14 @@ describe('the command palette shortcut', () => {
   });
 
   it('takes Ctrl as well as Meta, and a bare k not at all', async () => {
-    await ready();
+    const shell = await ready();
     await key({ key: 'k' });
+    expect(shell.vm.paletteOpen).toBe(false);
     expect(document.querySelector('.palette-input')).toBe(null);
 
     await key({ key: 'k', ctrlKey: true });
-    expect(document.querySelector('.palette-input')).not.toBe(null);
+    expect(shell.vm.paletteOpen).toBe(true);
+    await vi.waitFor(() => expect(document.querySelector('.palette-input')).not.toBe(null));
   });
 
   /**
@@ -870,10 +868,11 @@ describe('the command palette shortcut', () => {
    */
   it('stays shut while a gate is up', async () => {
     ipc.preflight = { os: 'macos', ready: false, requirements: [] };
-    mountShell();
+    const shell = mountShell();
     await flushPromises();
 
     await key({ key: 'k', metaKey: true });
+    expect(shell.vm.paletteOpen).toBe(false);
     expect(document.querySelector('.palette-input')).toBe(null);
   });
 });

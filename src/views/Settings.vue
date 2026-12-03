@@ -2,41 +2,61 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { useI18n } from 'vue-i18n';
+import { getVersion } from '@tauri-apps/api/app';
 import { useIconRail } from '@/composables/useIconRail';
 import { useAppStore } from '@/stores/app';
-import { api } from '@/lib/ipc';
-import { CHANNEL_PREFERENCE, channelOf, checkForUpdate, updatesConfigured } from '@/lib/updates';
-import { getVersion } from '@tauri-apps/api/app';
-import ErrorAlert from '@/components/ErrorAlert.vue';
-import CertificatesPane from '@/components/settings/CertificatesPane.vue';
+import { usePrefsStore } from '@/stores/prefs';
 import { useCertificates } from '@/composables/useCertificates';
+import { useCatalog } from '@/composables/useCatalog';
 import { useEnvEditor, provideEnvEditor } from '@/composables/useEnvEditor';
-import DomainPane from '@/components/settings/DomainPane.vue';
-import DnsPane from '@/components/settings/DnsPane.vue';
-import RoutesPane from '@/components/settings/RoutesPane.vue';
-import IdlePane from '@/components/settings/IdlePane.vue';
-import WorkspacePane from '@/components/settings/WorkspacePane.vue';
-import AppearancePane from '@/components/settings/AppearancePane.vue';
-import PhpPane from '@/components/settings/PhpPane.vue';
-import LocalisationPane from '@/components/settings/LocalisationPane.vue';
-import ServerLimitsPane from '@/components/settings/ServerLimitsPane.vue';
-import CataloguePane from '@/components/settings/CataloguePane.vue';
-import PreferencesPane from '@/components/settings/PreferencesPane.vue';
-import { usePreferences } from '@/composables/usePreferences';
-import DiagnosticsPane from '@/components/settings/DiagnosticsPane.vue';
-import AuditPane from '@/components/settings/AuditPane.vue';
+import { useStackActions } from '@/composables/useStackActions';
+import { useUpdater } from '@/composables/useUpdater';
+import { lazyExport } from '@/lib/lazy';
+import { SECTION_GROUPS, SECTIONS } from '@/views/settings-sections';
+import ErrorAlert from '@/components/ErrorAlert.vue';
 import PolicyNotice from '@/components/settings/PolicyNotice.vue';
-import SecretsPane from '@/components/settings/SecretsPane.vue';
-import AgentsPane from '@/components/settings/AgentsPane.vue';
-import LocalApiPane from '@/components/settings/LocalApiPane.vue';
-import ToolingPane from '@/components/settings/ToolingPane.vue';
-import MachineCommandsPane from '@/components/settings/MachineCommandsPane.vue';
 import PageLayout from '@/components/PageLayout.vue';
 import SettingsSection from '@/components/SettingsSection.vue';
-import SettingsGroup from '@/components/SettingsGroup.vue';
+
+/**
+ * The panes, one chunk per rail group, fetched the first time a pane of that
+ * group opens.
+ *
+ * Only one section is ever on screen, and the page used to pay for all of them
+ * before it could draw the first — the tonal-palette maths, the catalogue's
+ * source tester, the diagnostics bundle. A chunk per group rather than per
+ * pane: each chunk carries its own import and preload lists, and nineteen of
+ * them cost more bytes than the grouping saves on first open. A chunk that
+ * fails to load reloads the window once, as a route's does; see `lib/lazy.js`.
+ */
+const appPanes = () => import('@/components/settings/groups/app.js');
+const workspacePanes = () => import('@/components/settings/groups/workspace.js');
+const stackPanes = () => import('@/components/settings/groups/stack.js');
+const helpPanes = () => import('@/components/settings/groups/help.js');
+const AppearancePane = lazyExport(appPanes, 'AppearancePane');
+const LocalisationPane = lazyExport(appPanes, 'LocalisationPane');
+const PreferencesPane = lazyExport(appPanes, 'PreferencesPane');
+const AgentsPane = lazyExport(appPanes, 'AgentsPane');
+const LocalApiPane = lazyExport(appPanes, 'LocalApiPane');
+const ToolingPane = lazyExport(appPanes, 'ToolingPane');
+const MachineCommandsPane = lazyExport(appPanes, 'MachineCommandsPane');
+const WorkspacePane = lazyExport(workspacePanes, 'WorkspacePane');
+const DomainPane = lazyExport(workspacePanes, 'DomainPane');
+const DnsPane = lazyExport(workspacePanes, 'DnsPane');
+const RoutesPane = lazyExport(workspacePanes, 'RoutesPane');
+const IdlePane = lazyExport(workspacePanes, 'IdlePane');
+const CertificatesPane = lazyExport(workspacePanes, 'CertificatesPane');
+const SecretsPane = lazyExport(workspacePanes, 'SecretsPane');
+const ServerLimitsPane = lazyExport(stackPanes, 'ServerLimitsPane');
+const CataloguePane = lazyExport(stackPanes, 'CataloguePane');
+const PhpPane = lazyExport(stackPanes, 'PhpPane');
+const DiagnosticsPane = lazyExport(helpPanes, 'DiagnosticsPane');
+const AuditPane = lazyExport(helpPanes, 'AuditPane');
+const AboutPane = lazyExport(helpPanes, 'AboutPane');
 
 const { t, locale } = useI18n();
 const app = useAppStore();
+const prefsStore = usePrefsStore();
 
 /**
  * The `.env` editor, shared by six panes on this screen.
@@ -56,32 +76,23 @@ const {
   clearPending,
 } = envEditor;
 
-// Module-scoped, so the window and the pane that edits them agree.
-const preferences = usePreferences();
-const stackBusy = ref(false);
+/**
+ * Compose-level control lives here rather than in the app bar: the bar's
+ * quick actions start, stop and restart the containers that exist, while these
+ * regenerate and recreate them. `down` in particular could not exist in the
+ * web UI at all — stopping the stack would have stopped the container serving
+ * the dashboard. Failures land on this page's one error line.
+ */
+const stack = useStackActions(envError);
+const { busy: stackBusy } = stack;
 
-// Compose-level control lives here rather than in the sidebar: the sidebar's
-// quick actions match the web UI exactly (start/stop/restart the containers
-// that exist), while these regenerate and recreate them. `down` in particular
-// could not exist in the web UI at all — stopping the stack would have stopped
-// the container serving the dashboard.
-async function stackAction(fn) {
-  stackBusy.value = true;
-  envError.value = null;
-  try {
-    await fn();
-  } catch (e) {
-    envError.value = e;
-  } finally {
-    stackBusy.value = false;
-  }
-}
-
+/**
+ * Updates. Checked when the page opens, whichever pane is showing, so a
+ * signature failure is on the error line at once; the About pane draws the
+ * rest. See `useUpdater` for why every failure there is `PERMISSION_DENIED`.
+ */
+const updater = useUpdater({ error: envError });
 const appVersion = ref('');
-const update = ref(null);
-const updateProgress = ref(null);
-/** Null until asked; false means this build has no key to verify against. */
-const updaterReady = ref(null);
 
 /**
  * Which pane is open.
@@ -120,192 +131,6 @@ watch(tab, () =>
   })
 );
 
-/**
- * The panes, listed once.
- *
- * A side rail rather than a tab strip: five entries with icons and full names
- * do not fit a toolbar without truncating or scrolling, and a settings page is
- * navigated by name — you come here looking for "the .env file", not for the
- * fourth tab. The list also has room to grow, which a tab strip does not.
- */
-/**
- * The panes, in four groups.
- *
- * Thirteen entries in one column was a list of everything the app can be told,
- * with no signal about which of them belong together — appearance sat beside
- * the Docker engine, and the two panes that both configure the stack were
- * separated by five that do not. The grouping is the answer to "where would I
- * look for this", which is a different question from "what does this do".
- *
- * The order inside each group is deliberate: the thing you set first comes
- * first. A workspace has to exist before it has a domain, and a domain before
- * a certificate covers it.
- */
-const SECTION_GROUPS = [
-  { key: 'app', label: 'settings.groups.app' },
-  { key: 'workspace', label: 'settings.groups.workspace' },
-  { key: 'stack', label: 'settings.groups.stack' },
-  { key: 'help', label: 'settings.groups.help' },
-];
-
-const SECTIONS = [
-  {
-    key: 'appearance',
-    group: 'app',
-    icon: 'mdi-palette-outline',
-    label: 'settings.appearance',
-    desc: 'settings.appearanceSectionDesc',
-  },
-  {
-    key: 'localisation',
-    group: 'app',
-    icon: 'mdi-translate',
-    label: 'settings.localisation',
-    desc: 'settings.localisationDesc',
-  },
-  {
-    key: 'preferences',
-    group: 'app',
-    icon: 'mdi-tune',
-    label: 'settings.preferences',
-    desc: 'settings.preferencesDesc',
-  },
-  {
-    // The folder, the compose verbs and the preset were three panes for one
-    // subject: this stack, where it lives, how it is run, and how it is handed
-    // to somebody else. They were also three places to look before finding the
-    // button you wanted.
-    key: 'workspace',
-    group: 'workspace',
-    icon: 'mdi-folder-cog',
-    label: 'settings.workspaceAndControl',
-    desc: 'settings.workspaceAndControlDesc',
-  },
-  // Addressing and the certificate that covers it are one subject read twice:
-  // the HTTPS switch is here, and what it needs issued is next.
-  {
-    key: 'domain',
-    group: 'workspace',
-    icon: 'mdi-web',
-    label: 'settings.shape.title',
-    desc: 'settings.shape.sectionDesc',
-  },
-  {
-    key: 'certificates',
-    group: 'workspace',
-    icon: 'mdi-certificate-outline',
-    label: 'settings.certificates',
-    desc: 'settings.certificatesDesc',
-  },
-  {
-    key: 'servers',
-    group: 'stack',
-    icon: 'mdi-web-box',
-    label: 'settings.servers.title',
-    desc: 'settings.servers.desc',
-  },
-  // There is no Services pane beside this one any more, and its absence is the
-  // point. What a service is configured with belongs to an instance — a
-  // manifest's settings, written to `instances.json` — and an instance is
-  // created on the Market page, so its form opens from the row that made it.
-  // The pane this replaced edited `SERVICE_<ID>_*` keys in `.env`, which names
-  // a service two versions of can be running.
-  {
-    key: 'catalogue',
-    group: 'stack',
-    icon: 'mdi-storefront-outline',
-    label: 'catalogueSettings.title',
-    desc: 'catalogueSettings.desc',
-  },
-  // Runtime versions and the PHP build were two panes answering one question:
-  // what does a new project start with. Split, the answer for Python lived in
-  // a different place from the answer for PHP.
-  {
-    key: 'php',
-    group: 'stack',
-    icon: 'mdi-tune-vertical',
-    label: 'settings.defaults.title',
-    desc: 'settings.defaults.desc',
-  },
-  // Beside the certificate rather than under 'stack': both answer "what does
-  // this workspace hold that somebody else must not have", and a credential is
-  // not a setting of the stack in the way a port or a version is.
-  {
-    key: 'secrets',
-    group: 'workspace',
-    icon: 'mdi-key-chain-variant',
-    label: 'settings.secrets.title',
-    desc: 'settings.secrets.description',
-  },
-  // With the app's own settings rather than under 'help': this is a way *in*
-  // to the app, like the tray and the window, not a thing to consult when
-  // something is wrong.
-  {
-    key: 'agents',
-    group: 'app',
-    icon: 'mdi-robot-outline',
-    label: 'settings.agents.title',
-    desc: 'settings.agents.sectionDesc',
-  },
-  // Beside the assistants rather than under 'help', and for the same reason:
-  // both are ways *in* to this app. The loopback API serves the read-only half
-  // of the same tool table the MCP server does, so a person who found one
-  // should find the other.
-  {
-    key: 'localApi',
-    group: 'app',
-    icon: 'mdi-lan-connect',
-    label: 'settings.localApi.title',
-    desc: 'settings.localApi.sectionDesc',
-  },
-  // The third way *in*, and the one the other two depend on: `stackvo-mcp` is
-  // what the assistants pane registers and `stackvo` is what a terminal runs,
-  // and until this pane existed nothing put either where anything could find
-  // it. Host tools are on the same page because they are the same question
-  // asked of the machine rather than of this app.
-  {
-    key: 'tooling',
-    group: 'app',
-    icon: 'mdi-toolbox-outline',
-    label: 'settings.tooling.title',
-    desc: 'settings.tooling.sectionDesc',
-  },
-  // Beside the host tools rather than in the stack group: a machine-wide
-  // command file is a fact about this installation, and it applies to every
-  // workspace project rather than configuring any one of them.
-  {
-    key: 'machineCommands',
-    group: 'app',
-    icon: 'mdi-console-line',
-    label: 'settings.machineCommands.title',
-    desc: 'settings.machineCommands.sectionDesc',
-  },
-  {
-    key: 'doctor',
-    group: 'help',
-    icon: 'mdi-stethoscope',
-    label: 'doctor.title',
-    desc: 'doctor.sectionDesc',
-  },
-  {
-    // Beside the doctor rather than in the stack group: both answer a question
-    // about this machine rather than configuring it, and the doctor says what
-    // is wrong now while this says what was done before.
-    key: 'audit',
-    group: 'help',
-    icon: 'mdi-clipboard-text-clock-outline',
-    label: 'audit.title',
-    desc: 'audit.sectionDesc',
-  },
-  {
-    key: 'about',
-    group: 'help',
-    icon: 'mdi-information',
-    label: 'settings.about',
-    desc: 'settings.aboutDesc',
-  },
-];
-
 /** Only groups that have panes, so an empty heading can never render. */
 const groupedSections = computed(() =>
   SECTION_GROUPS.map((g) => ({ ...g, items: SECTIONS.filter((s) => s.group === g.key) })).filter(
@@ -325,151 +150,8 @@ const section = computed(() => SECTIONS.find((s) => s.key === tab.value) ?? SECT
  */
 const railOnly = useIconRail(900);
 
-/** Which surface family to preview a neutral swatch in — they differ per mode. */
-const checkingUpdate = ref(false);
-
-async function checkUpdate() {
-  checkingUpdate.value = true;
-  try {
-    // The channel travels with the check, so `updater_offer` can refuse a
-    // beta manifest to an install that wants stable. Loaded here rather than
-    // assumed loaded: `loadPrefs` is not awaited on mount, and a check that
-    // ran ahead of it would ask for stable on behalf of a beta install.
-    const prefs = preferences.prefs.value ?? (await preferences.load());
-    update.value = await checkForUpdate({ channel: channelOf(prefs) });
-  } catch (e) {
-    // A signature failure is a security event, not a network hiccup.
-    envError.value = { code: 'PERMISSION_DENIED', message: e.message };
-  } finally {
-    checkingUpdate.value = false;
-  }
-}
-
-async function installUpdate() {
-  await update.value.install((p) => (updateProgress.value = p));
-}
-
-/**
- * Whether this install also takes pre-releases.
- *
- * One preference, two readers: the Rust side chooses the endpoint list from
- * it when the app starts, and the check above hands it to `updater_offer`.
- * The switch therefore says "next launch" — until then the plugin keeps the
- * endpoints this launch chose, which `channel.rs` shows is a safe list in
- * both directions. The re-check after saving is for the other half: a beta
- * install that reads a stable manifest is still offered it.
- */
-const betaChannel = computed(() => channelOf(preferences.prefs.value) === 'beta');
-
-async function setChannel(beta) {
-  await preferences.set({ [CHANNEL_PREFERENCE]: beta ? 'beta' : 'stable' });
-  if (updaterReady.value) await checkUpdate();
-}
-
-/**
- * The stack-shaping settings, as controls rather than as rows in a key table.
- *
- * These were editable before — every key is, in the .env pane — but a boolean
- * you set by typing the word `true` is an escape hatch, not a setting. What
- * makes this a form is that the type is known: a switch cannot be set to
- * `ture`, a list edits as chips, and the domain suffix is checked before it
- * reaches a routing label nobody would think to look at.
- */
-/**
- * The proxy, which the app never named.
- *
- * Traefik is not in the service catalog and should not be — it is not a thing
- * you switch on, it is how every project and admin UI is reached at all. But
- * that left the one container the whole stack depends on with no presence in
- * the app: no version, no state, and no route to its own dashboard, which the
- * generator has been writing a router for the entire time.
- */
-/**
- * The services pane: every service grouped by the category the catalog already
- * assigns, with its `.env` settings behind a sheet.
- *
- * Grouped rather than listed flat because twenty services in one column is a
- * scroll, not a choice — and the categories are already in the data, so
- * inventing a grouping here would be a second opinion about the same thing.
- */
-const catalog = ref(null);
-
-/**
- * The version a new project of each runtime starts on.
- *
- * The catalogs beside these — which versions exist, which servers there are —
- * are not settings and have no control here. They describe what the app can
- * build, so editing one could only ever select something it cannot: a
- * generator either exists for a runtime or it does not.
- */
-/**
- * The About pane's own state.
- *
- * The one thing an About screen is actually asked for is the paragraph
- * somebody pastes into a bug report, so that is built here rather than left to
- * the reader to assemble from four separate cards. Everything in it is already
- * on screen; the button only saves the transcription.
- */
-const RESOURCES = [
-  { key: 'docs', icon: 'mdi-book-open-variant', url: 'https://stackvo.github.io/stackvo' },
-  { key: 'source', icon: 'mdi-github', url: 'https://github.com/stackvo/stackvo' },
-  { key: 'issues', icon: 'mdi-bug-outline', url: 'https://github.com/stackvo/stackvo/issues' },
-  { key: 'sponsor', icon: 'mdi-coffee-outline', url: 'https://buymeacoffee.com/fahrettinaksoy' },
-];
-
-const OS_NAMES = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
-
-const systemRows = computed(() => {
-  const e = app.engine;
-  return [
-    { label: t('about.appVersion'), value: appVersion.value || '—' },
-    { label: t('about.os'), value: OS_NAMES[app.preflight?.os] ?? app.preflight?.os ?? '—' },
-    {
-      label: t('about.docker'),
-      value: e?.version ? `${e.version} (API ${e.apiVersion || '—'})` : t('engine.down'),
-    },
-    { label: t('about.context'), value: e?.context || '—' },
-    { label: t('about.workspace'), value: app.workspace?.root || t('workspace.none') },
-  ];
-});
-
-const copied = ref(false);
-async function copySystemInfo() {
-  const text = systemRows.value.map((r) => `${r.label}: ${r.value}`).join('\n');
-  try {
-    await navigator.clipboard.writeText(text);
-    copied.value = true;
-    setTimeout(() => (copied.value = false), 2000);
-  } catch (e) {
-    // Not fatal and not worth an error card: the same text is on screen and
-    // can be selected. Reported so a silent no-op is not mistaken for success.
-    envError.value = e;
-  }
-}
-
-/**
- * Which servers these limits reach.
- *
- * nginx and caddy are generated as config files, so a directive can be written
- * into them. Apache is configured by `sed` inside its own Dockerfile and
- * swoole by an inline script, so neither has a file to add a line to — shown
- * rather than hidden, because a setting that silently does nothing for two of
- * five choices is worse than one that says so.
- */
-
-/**
- * The nginx directives the form offers, mirroring the table in the generator.
- *
- * Ports are absent on purpose and it is worth saying why: the container
- * listens on 80 and Traefik terminates TLS, so a port field here would
- * contradict the routing label pointing at it. Modules and the server root are
- * likewise the image's and the container's, not settings.
- */
-
 async function pickWorkspace() {
-  // One command: native picker, validation and persistence together, so a
-  // wrong folder is rejected with a reason rather than silently accepted.
-  const result = await api.workspacePick();
+  const result = await stack.pickWorkspace();
   if (result) {
     app.workspace = result;
     loadEnv();
@@ -482,20 +164,17 @@ async function pickWorkspace() {
  */
 async function loadDefaults() {
   await loadEnvDefaults();
-  catalog.value = await api.catalogGet().catch(() => null);
+  await useCatalog().load();
 }
 
 /**
- * Keys the last save wrote, so the pane can say what has to happen next.
- *
  * Changing the suffix rewrites every routing label and moves what the
  * certificate has to cover, but none of that reaches the running stack until
- * the files are regenerated. Saving and staying silent is how a setting looks
- * like it did nothing.
+ * the files are regenerated. Clears the notice only if the regenerate actually
+ * succeeded.
  */
-/** Clears the notice only if the regenerate actually succeeded. */
 async function regenerateAfterChange() {
-  await stackAction(() => api.generateRun('all'));
+  await stack.run(stack.regenerate);
   if (!envError.value) clearPending();
 }
 
@@ -511,10 +190,10 @@ const save = () => saveEnv(() => app.refreshTld());
  *
  * Applied directly rather than through `setLocale` — that persists and relabels
  * the tray, and writing back the value just read on every mount is noise. The
- * pane that *edits* preferences owns the rest; see `usePreferences`.
+ * pane that *edits* preferences owns the rest, autostart included.
  */
 async function loadPrefs() {
-  const loaded = await preferences.load();
+  const loaded = await prefsStore.load();
   if (loaded?.locale) locale.value = loaded.locale;
 }
 
@@ -537,10 +216,9 @@ onMounted(async () => {
   loadDefaults();
   loadPrefs();
   appVersion.value = await getVersion().catch(() => '');
-  updaterReady.value = await updatesConfigured();
   // No key means no check can succeed; asking anyway only produces a
   // signature error that looks like the server's fault.
-  if (updaterReady.value) checkUpdate();
+  if (await updater.configure()) updater.check();
 });
 </script>
 
@@ -616,9 +294,9 @@ onMounted(async () => {
             <WorkspacePane
               :busy="stackBusy"
               @pick="pickWorkspace"
-              @up="stackAction(() => api.composeUp('minimal'))"
-              @restart="stackAction(() => api.composeRestart())"
-              @down="stackAction(() => api.composeDown())"
+              @up="stack.run(stack.composeUp)"
+              @restart="stack.run(stack.composeRestart)"
+              @down="stack.run(stack.composeDown)"
             />
           </template>
 
@@ -658,173 +336,7 @@ onMounted(async () => {
 
           <!-- ---- about ----------------------------------------------------- -->
           <template v-if="tab === 'about'">
-            <!-- Identity first, and once. The version was a chip inside the
-                 update card, which is the one place it is least likely to be
-                 looked for — the question "what am I running" is asked far
-                 more often than "is there a newer one". -->
-            <v-card variant="flat" class="about-hero">
-              <div class="d-flex align-center ga-3 pa-4 flex-wrap">
-                <v-avatar rounded="lg" size="36" color="primary">
-                  <v-icon size="18" icon="mdi-cube-outline" />
-                </v-avatar>
-                <div class="min-w-0">
-                  <div class="text-body-2 font-weight-medium">StackVo</div>
-                  <div class="text-caption text-medium-emphasis">{{ t('about.tagline') }}</div>
-                </div>
-                <v-spacer />
-                <div class="d-flex align-center ga-2">
-                  <v-chip v-if="appVersion" size="small" variant="tonal" prepend-icon="mdi-tag">
-                    {{ appVersion }}
-                  </v-chip>
-                  <v-chip size="small" variant="tonal" prepend-icon="mdi-scale-balance">MIT</v-chip>
-                </div>
-              </div>
-            </v-card>
-
-            <SettingsGroup
-              help="page-settings-updates"
-              icon="mdi-update"
-              :title="t('settings.updates')"
-              :description="t('settings.updatesDesc')"
-            >
-              <template #append>
-                <v-chip v-if="appVersion" size="small" variant="tonal">
-                  {{ t('settings.version') }} {{ appVersion }}
-                </v-chip>
-                <v-btn
-                  size="x-small"
-                  variant="text"
-                  icon="mdi-refresh"
-                  :aria-label="t('settings.checkForUpdates')"
-                  :loading="checkingUpdate"
-                  @click="checkUpdate"
-                />
-              </template>
-
-              <!-- Stated plainly rather than left to fail as a signature error
-                   at check time: without a compiled-in public key there is
-                   nothing to verify a bundle against, so updates cannot work at
-                   all and that is a property of the build, not of the server. -->
-              <v-alert v-if="updaterReady === false" type="warning" variant="tonal" class="mb-2">
-                <div class="text-caption">{{ t('settings.updaterUnconfigured') }}</div>
-              </v-alert>
-
-              <!-- Beta is "stable, plus pre-releases", never a sibling stream:
-                   a beta install keeps receiving every stable release, and a
-                   stable install never sees a pre-release. The hint says the
-                   endpoint changes at the next launch, because that is when
-                   the updater plugin reads its endpoint list. -->
-              <v-switch
-                :model-value="betaChannel"
-                :label="t('settings.betaChannel')"
-                :hint="t('settings.betaChannelHint')"
-                persistent-hint
-                density="compact"
-                color="primary"
-                class="beta-channel mb-2"
-                @update:model-value="(v) => setChannel(!!v)"
-              />
-
-              <div v-if="!update" class="text-caption text-medium-emphasis">
-                {{ checkingUpdate ? t('app.loading') : t('settings.upToDate') }}
-              </div>
-
-              <div v-else>
-                <div class="text-body-2 mb-1">
-                  {{ t('settings.updateAvailable', { version: update.version }) }}
-                </div>
-                <!-- `lang=""` — undetermined. This is the publisher's release
-                     note travelling in the updater manifest, not a string this
-                     application wrote, and nothing here knows what language it
-                     is in. Same rule as a container's output and a sidecar's
-                     description; see `language-of-parts.spec.js`. -->
-                <pre v-if="update.notes" class="text-caption notes" lang="">{{ update.notes }}</pre>
-
-                <v-progress-linear
-                  v-if="updateProgress"
-                  :model-value="
-                    updateProgress.total
-                      ? (updateProgress.downloaded / updateProgress.total) * 100
-                      : 0
-                  "
-                  color="primary"
-                  height="4"
-                  rounded
-                  class="my-2"
-                />
-
-                <v-btn
-                  size="small"
-                  color="primary"
-                  variant="flat"
-                  :disabled="!!updateProgress"
-                  @click="installUpdate"
-                >
-                  {{ t('settings.installUpdate') }}
-                </v-btn>
-                <!-- Tauri verifies the bundle signature against the key compiled
-                     into this build before anything is written. -->
-                <div class="text-caption text-medium-emphasis mt-2">
-                  {{ t('settings.updateSigned') }}
-                </div>
-              </div>
-            </SettingsGroup>
-            <!-- What a bug report needs, in the order somebody reading one
-                 wants it, and copyable in a single action. Assembling this by
-                 hand from four cards is the step that gets skipped, and a
-                 report without it costs a round trip. -->
-            <SettingsGroup
-              help="page-settings-system"
-              icon="mdi-information-outline"
-              :title="t('about.system')"
-              :description="t('about.systemDesc')"
-            >
-              <template #append>
-                <v-btn
-                  size="small"
-                  variant="tonal"
-                  :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'"
-                  @click="copySystemInfo"
-                >
-                  {{ copied ? t('about.copied') : t('about.copy') }}
-                </v-btn>
-              </template>
-
-              <div
-                v-for="row in systemRows"
-                :key="row.label"
-                class="d-flex justify-space-between py-1 ga-4"
-              >
-                <span class="text-caption text-medium-emphasis">{{ row.label }}</span>
-                <span class="text-caption text-right break">{{ row.value }}</span>
-              </div>
-            </SettingsGroup>
-
-            <SettingsGroup
-              help="page-settings-resources"
-              icon="mdi-link-variant"
-              :title="t('about.resources')"
-              :description="t('about.resourcesDesc')"
-            >
-              <v-list density="comfortable" bg-color="transparent" class="pa-0 about-links">
-                <v-list-item
-                  v-for="r in RESOURCES"
-                  :key="r.key"
-                  :prepend-icon="r.icon"
-                  :title="t(`about.links.${r.key}`)"
-                  rounded="lg"
-                  @click="api.openInBrowser(r.url)"
-                >
-                  <template #append>
-                    <v-icon size="x-small" icon="mdi-open-in-new" />
-                  </template>
-                </v-list-item>
-              </v-list>
-            </SettingsGroup>
-
-            <div class="text-caption text-medium-emphasis text-center py-2">
-              {{ t('about.copyright') }}
-            </div>
+            <AboutPane :updater="updater" :app-version="appVersion" />
           </template>
         </SettingsSection>
       </div>
@@ -879,40 +391,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* The identity card is a group card like the three under it.
- *
- * It used to be its own thing — an accent tint, a `pa-5` body, a `text-h6`
- * name and a hard-coded `border-radius: 12px` — on the argument that a
- * masthead should not read as one more setting. On screen it read as a
- * different application: a wider card with a rounder corner (the 12px stayed
- * put while every other box on the page followed the appearance setting), a
- * taller header, and a gap under it that was `mb-4` on top of the section's
- * own `ga-4` — thirty-two pixels where every other pair had sixteen.
- *
- * So it borrows `SettingsGroup`'s surface rather than restating one, and its
- * header is the 36px avatar plus body/caption pair every group on this page
- * has. What still distinguishes it is what should: it is first, and it is the
- * only card with no help button. */
-.about-hero {
-  background: rgba(var(--v-theme-surface-bright), 0.55);
-  border: thin solid rgba(var(--v-border-color), calc(var(--v-border-opacity) / 2));
-}
-
-/* Named by the identity card's text block. Vuetify has no such utility and the
-   two components that define it do so in their own scoped blocks, so without
-   this the class reached nothing and a long tagline pushed the version chips
-   off the row. */
-.about-hero .min-w-0 {
-  min-width: 0;
-}
-
-.about-links :deep(.v-list-item) {
-  background: transparent;
-}
-.about-links :deep(.v-list-item:hover) {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-}
-
 .settings-layout {
   flex: 1 1 auto;
   min-height: 0;
@@ -996,12 +474,6 @@ onMounted(async () => {
   gap: 12px;
   align-items: center;
   padding: 2px 0;
-}
-
-.notes {
-  white-space: pre-wrap;
-  margin: 4px 0;
-  opacity: 0.75;
 }
 
 .env-value :deep(input) {

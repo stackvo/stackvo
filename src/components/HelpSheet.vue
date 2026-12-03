@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { renderMarkdown } from '@/lib/markdown';
 import { useHelp } from '@/composables/useHelp';
 import SideSheet from '@/components/SideSheet.vue';
@@ -29,7 +28,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
  * kilobytes and the read is local.
  */
 const { t, locale } = useI18n();
-const { topic, closeHelp } = useHelp();
+const { topic, closeHelp, readDoc } = useHelp();
 
 const source = ref('');
 const error = ref(null);
@@ -74,7 +73,7 @@ watch(topic, async (next) => {
   error.value = null;
   source.value = '';
   try {
-    source.value = await api.helpDoc(next, locale.value);
+    source.value = await readDoc(next, locale.value);
   } catch (e) {
     error.value = e;
   } finally {

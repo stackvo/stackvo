@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { date } from '@/lib/format';
+import { useRepl } from '@/composables/useRepl';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 import { quickCommandAbout } from '@/lib/catalogue-text';
@@ -48,75 +49,26 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const runners = ref([]);
-const runner = ref(null);
-const code = ref('');
-const result = ref(null);
-const history = ref([]);
-const busy = ref(false);
-const error = ref(null);
-
-const current = computed(() => runners.value.find((r) => r.id === runner.value) ?? null);
-
-/**
- * Laravel's `--execute` does not echo the value of the last expression the way
- * the interactive REPL does — measured, and it is the one thing about this that
- * surprises somebody who knows `tinker`. Said for every booted runner rather
- * than only Laravel, because the same is true of `bin/rails runner` and
- * `manage.py shell -c`.
- */
-const needsPrinting = computed(() => current.value?.booted === true);
-
-const exitOk = computed(() => result.value?.exitCode === 0);
-
-async function load() {
-  error.value = null;
-  try {
-    runners.value = asList(await api.replRunners(props.name));
-    if (!runners.value.some((r) => r.id === runner.value)) {
-      runner.value = runners.value[0]?.id ?? null;
-    }
-    history.value = asList(await api.replHistory(props.name));
-  } catch (e) {
-    error.value = e;
-    runners.value = [];
-  }
-}
-
-async function run() {
-  if (!runner.value || !code.value.trim() || busy.value) return;
-  busy.value = true;
-  error.value = null;
-  try {
-    result.value = await api.replRun(props.name, runner.value, code.value);
-    history.value = asList(await api.replHistory(props.name));
-  } catch (e) {
-    error.value = e;
-    // The previous run's output is cleared with it: leaving it under a new
-    // error would read as the result of the thing that just failed.
-    result.value = null;
-  } finally {
-    busy.value = false;
-  }
-}
-
-/** Put a remembered snippet back in the editor, with the runner it ran under. */
-function recall(snippet) {
-  code.value = snippet.code;
-  if (runners.value.some((r) => r.id === snippet.runner)) runner.value = snippet.runner;
-}
-
-async function forget() {
-  try {
-    history.value = asList(await api.replHistoryClear(props.name));
-  } catch (e) {
-    error.value = e;
-  }
-}
+const {
+  runners,
+  runner,
+  code,
+  result,
+  history,
+  busy,
+  error,
+  current,
+  needsPrinting,
+  exitOk,
+  load,
+  run,
+  recall,
+  forget,
+} = useRepl(toRef(props, 'name'));
 
 /** Seconds since the epoch, as a local time somebody can compare to a log. */
 function when(at) {
-  return new Date(at * 1000).toLocaleString();
+  return date(at * 1000);
 }
 
 onMounted(load);

@@ -171,10 +171,34 @@ pub struct Operation<'a> {
     pub cwd: &'a Path,
     /// Added to the child's inherited environment; empty for almost everything.
     ///
-    /// Spelled out at every call site rather than defaulted, for the reason
-    /// this struct exists at all: which variables a subprocess runs with is
-    /// worth seeing where it is launched, not somewhere else.
+    /// Never defaulted silently, for the reason this struct exists at all:
+    /// which variables a subprocess runs with is worth seeing where it is
+    /// launched. [`Operation::docker`] says "none" in its name; a run that adds
+    /// any spells the struct out.
     pub env: &'a [(&'a str, &'a str)],
+}
+
+impl<'a> Operation<'a> {
+    /// A `docker` run that adds nothing to the environment. `events` is
+    /// `(progress_event, finished_event)`.
+    pub fn docker(
+        operation_id: &'a str,
+        subject: &'a str,
+        events: (&'a str, &'a str),
+        args: &'a [String],
+        cwd: &'a Path,
+    ) -> Self {
+        Self {
+            operation_id,
+            subject,
+            progress_event: events.0,
+            finished_event: events.1,
+            program: crate::engine::DOCKER,
+            args,
+            cwd,
+            env: &[],
+        }
+    }
 }
 
 /// Run a command and report it as an operation: progress events per line, one
@@ -383,16 +407,9 @@ pub fn compose_file_list(root: &Path, refresh: bool) -> Vec<PathBuf> {
     files
 }
 
-/// The overlays, in the order they must be layered.
-///
-/// The order is the whole content of this function and every step of it is
-/// argued: the first five only *add* — an environment, a mount, a volume — so
-/// they are independent of each other and a fault in one must not take the
-/// others' projects down. The editor's volume goes in before the dev server's
-/// because that last one is the only overlay that **overrides** rather than
-/// adds: it replaces the container's command. Anything layered after it would
-/// be merging onto a service already in a different mode, so the chain ends
-/// there.
+/// The overlays, in the order [`crate::overlay::LAYERS`] gives — that list
+/// owns the order and the argument for it, so this function names none of
+/// the modules behind it.
 ///
 /// With `refresh`, each is re-derived rather than merely appended if it happens
 /// to exist. That is the important half for anything about to run compose: an
@@ -404,45 +421,47 @@ pub fn overlay_files(root: &Path, refresh: bool) -> Vec<PathBuf> {
     // Re-render when asked; otherwise take the file as it lies. Never both:
     // the point of `refresh: false` is that nothing is written and nothing is
     // read out of the keystore.
-    macro_rules! layer {
-        ($sync:path, $path:path) => {{
-            let path = $path(root);
-            let present = if refresh { $sync(root) } else { path.is_file() };
+    crate::overlay::LAYERS
+        .iter()
+        .filter_map(|layer| {
+            let path = (layer.path)(root);
+            let present = if refresh {
+                (layer.sync)(root)
+            } else {
+                path.is_file()
+            };
             present.then_some(path)
-        }};
-    }
+        })
+        .collect()
+}
 
-    [
-        // Xdebug adds environment; php.ini adds a mount. Two files rather than
-        // one because they are independent.
-        layer!(crate::xdebug::sync, crate::xdebug::overlay_path),
-        layer!(crate::phpini::sync, crate::phpini::overlay_path),
-        // The performance layer: named volumes over the directories a
-        // bind mount is slowest at.
-        layer!(crate::perf::sync, crate::perf::overlay_path),
-        // php-spx: the built extension, its web UI and the report directory. A
-        // project that has never asked for it renders no entry.
-        layer!(crate::spx::sync, crate::spx::overlay_path),
-        // Per-project environment variables and the SSH agent.
-        layer!(crate::site::sync, crate::site::overlay_path),
-        // The mail relay: the catcher's own environment, so one caught
-        // message can be released to a real address. This is the render that
-        // reads the keystore, and therefore the reason `refresh` exists.
-        layer!(crate::mailrelay::sync, crate::mailrelay::overlay_path),
-        // Three mounts, for every PHP project, whether or not anyone has
-        // switched capture on: the mounts are the part that needs a container,
-        // so they go in once and the switch afterwards is a file appearing in a
-        // directory that is already mounted.
-        layer!(crate::debugbridge::sync, crate::debugbridge::overlay_path),
-        // The editor server's volume (`editor.rs`). Before the dev server, for
-        // the reason the dev server is last.
-        layer!(crate::editor::sync, crate::editor::overlay_path),
-        // The only one that overrides rather than adds.
-        layer!(crate::devserver::sync, crate::devserver::overlay_path),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+/// `docker compose … up` for a start mode; `profiles` only counts in custom mode.
+pub fn compose_up_args(root: &Path, mode: &str, profiles: &[String]) -> Result<Vec<String>> {
+    let mut args = compose_base_args(root);
+    args.extend(profile_args(mode, profiles)?);
+    args.extend([
+        "up".into(),
+        "-d".into(),
+        "--build".into(),
+        "--pull=missing".into(),
+        "--remove-orphans".into(),
+    ]);
+    Ok(args)
+}
+
+/// `docker compose … down` across every profile, so nothing is left running.
+pub fn compose_down_args(root: &Path) -> Vec<String> {
+    let mut args = compose_base_args(root);
+    args.extend([
+        "--profile".into(),
+        "core".into(),
+        "--profile".into(),
+        "services".into(),
+        "--profile".into(),
+        "projects".into(),
+        "down".into(),
+    ]);
+    args
 }
 
 /// Compose profile arguments for a start mode, mirroring `stackvo up`.

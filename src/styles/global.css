@@ -380,3 +380,18 @@ body::-webkit-scrollbar,
   background-color: rgb(var(--v-theme-on-surface-variant));
   color: rgb(var(--v-theme-surface));
 }
+
+/* Two utilities Vuetify does not ship and half the app reached for.
+ *
+ * `.min-w-0` lets a flex child be narrower than its content, so a long name
+ * wraps or truncates instead of pushing its neighbours off the row. `.mono` is
+ * code-ish text: paths, container names, commands. Each was defined again in
+ * the scoped block of whichever component used it — and several components
+ * named one without defining it, so the class reached nothing there. */
+.min-w-0 {
+  min-width: 0;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

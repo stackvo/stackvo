@@ -120,6 +120,18 @@ pub enum Outcome {
     Failed,
 }
 
+/// `true` is [`Outcome::Ok`], `false` is [`Outcome::Failed`]: an act that was
+/// attempted. A refusal is never a bool and stays spelled out.
+impl From<bool> for Outcome {
+    fn from(ok: bool) -> Self {
+        if ok {
+            Outcome::Ok
+        } else {
+            Outcome::Failed
+        }
+    }
+}
+
 /// One line of the trail.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Entry {
@@ -419,10 +431,7 @@ pub fn record_with(
 /// one is read by whoever reviews the trail. Both sort lexicographically, which
 /// is what makes `sort` work on this file without a parser.
 pub(crate) fn now_rfc3339() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let secs = crate::crash::now_secs();
     rfc3339_of(secs)
 }
 

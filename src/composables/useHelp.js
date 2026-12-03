@@ -1,4 +1,5 @@
 import { readonly, ref } from 'vue';
+import { api } from '@/lib/ipc';
 
 /**
  * Which help topic the user has asked for, if any.
@@ -23,5 +24,11 @@ export function useHelp() {
     closeHelp: () => {
       topic.value = null;
     },
+    /**
+     * A topic's document, read from disk on every open so a corrected
+     * sentence reaches the reader without a release. Rejects with
+     * `NETWORK_ERROR` when it has never been fetched and there is no network.
+     */
+    readDoc: (next, locale) => api.helpDoc(next, locale),
   };
 }

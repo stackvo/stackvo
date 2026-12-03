@@ -15,7 +15,13 @@ import { HELP_LOCALES, HELP_TOPICS, helpDoc, isHelpTopic } from '../src/lib/help
  * Read from the sources, because a mount test cannot see the second failure —
  * a missing attribute renders a perfectly valid card.
  */
-const DIRS = ['src/components/project', 'src/components/settings', 'src/views'];
+// `market` holds the Market page's two columns, which are its cards.
+const DIRS = [
+  'src/components/project',
+  'src/components/settings',
+  'src/components/market',
+  'src/views',
+];
 
 /**
  * Panels that carry help, named one by one rather than by sweeping

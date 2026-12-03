@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useProviders } from '@/composables/useProviders';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 import { providerRecipeAbout, providerRecipeEdit } from '@/lib/catalogue-text';
@@ -43,97 +43,23 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const set = ref(null);
-/**
- * The database this pulls into, or pushes from.
- *
- * Asked here rather than declared in the recipe. A recipe travels in the
- * repository and says how to reach *somewhere else*; which of this machine's
- * instances it lands in is a property of this machine, and a committed file
- * naming `mysql-8-4` would be wrong on the first teammate's laptop.
- */
-const services = ref([]);
-const error = ref(null);
-const busy = ref('');
-const service = ref('');
-const snapshotFirst = ref(true);
-const secretDrafts = ref({});
-/**
- * The starting points this build ships.
- *
- * Fetched beside the plans rather than lazily behind a disclosure: the whole
- * problem being fixed is that somebody had to know this existed.
- */
-const recipes = ref([]);
-
-const plans = computed(() => set.value?.plans ?? []);
-/** A direction a recipe does not offer is not a row — it is not a choice. */
-const offered = computed(() => plans.value.filter((p) => p.blocked !== 'not-offered'));
-
-async function load() {
-  error.value = null;
-  try {
-    set.value = await api.projectProviders(props.name);
-    if (!recipes.value.length) recipes.value = asList(await api.providerRecipes());
-    if (!services.value.length) {
-      services.value = asList(await api.dbTargets()).map((target) => target.service ?? target);
-    }
-    if (!service.value) service.value = services.value[0] ?? '';
-  } catch (e) {
-    set.value = null;
-    error.value = e;
-  }
-}
-
-const key = (plan) => `${plan.provider}:${plan.direction}`;
-
-async function approve(plan, granted) {
-  busy.value = key(plan);
-  error.value = null;
-  try {
-    await api.providerConsent(props.name, plan.provider, plan.direction, granted);
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = '';
-  }
-}
-
-async function saveSecret(plan, name) {
-  const field = `${plan.provider}/${name}`;
-  busy.value = field;
-  error.value = null;
-  try {
-    await api.providerSecretSet(props.name, plan.provider, name, secretDrafts.value[field] ?? '');
-    secretDrafts.value[field] = '';
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = '';
-  }
-}
-
-async function run(plan) {
-  busy.value = key(plan);
-  error.value = null;
-  try {
-    await api.providerRun(
-      props.name,
-      plan.provider,
-      plan.direction,
-      service.value,
-      // Only a pull replaces something on this machine. A push reads the local
-      // database and sends it; there is nothing here for a net to catch.
-      plan.direction === 'pull' ? snapshotFirst.value : false
-    );
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = '';
-  }
-}
+const {
+  set,
+  services,
+  error,
+  busy,
+  service,
+  snapshotFirst,
+  secretDrafts,
+  offered,
+  startingPoints,
+  load,
+  key,
+  approve,
+  saveSecret,
+  run,
+  addRecipe,
+} = useProviders(toRef(props, 'name'));
 
 /** `blocked` is a string for three of its four cases and an object for one. */
 const missing = (plan) =>
@@ -142,30 +68,6 @@ const missing = (plan) =>
     : [];
 
 const needsConsent = (plan) => plan.blocked === 'needs-consent';
-
-/**
- * Offered only to a project with nothing declared.
- *
- * A project that already has recipes has answered the question these exist to
- * ask, and a permanent list of starting points under somebody's working
- * configuration reads as an invitation to add another.
- */
-const startingPoints = computed(() =>
-  set.value && !set.value.recipes?.length ? recipes.value : []
-);
-
-async function addRecipe(recipe) {
-  busy.value = `recipe:${recipe.name}`;
-  error.value = null;
-  try {
-    await api.providerRecipeAdd(props.name, recipe.name);
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = '';
-  }
-}
 
 onMounted(load);
 watch(() => props.name, load);

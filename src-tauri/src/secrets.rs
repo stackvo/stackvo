@@ -100,6 +100,13 @@ pub fn new_entry(key: &str, root: &Path) -> String {
     format!("{key}@{:08x}", digest(&root.display().to_string()))
 }
 
+/// The keystore entry for one credential of a kind: `<kind>:<key>`, e.g.
+/// `stripe-api-key:shop`. What `key` is — a project, a provider — is the
+/// owning module's decision and the reason each keeps its own `secret_name`.
+pub fn scoped_entry(kind: &str, key: &str) -> String {
+    format!("{kind}:{key}")
+}
+
 /// A full `.env` value for a freshly moved key.
 pub fn reference_for(key: &str, root: &Path) -> String {
     format!("{SCHEME}{}", new_entry(key, root))

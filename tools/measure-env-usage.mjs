@@ -81,7 +81,7 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'target', 'target-lin
  * chain `.env` → `build_catalog` → `catalogGet` → the picker worked perfectly.
  */
 const DYNAMIC = /^SUPPORTED_LANGUAGES_(PHP|PYTHON|GO|RUBY|RUST|NODEJS)_/;
-const DYNAMIC_CONSUMER = 'src-tauri/src/commands.rs (composed by build_catalog)';
+const DYNAMIC_CONSUMER = 'src-tauri/src/inventory.rs (composed by build_catalog)';
 
 /** A file with its comments removed. See the note above for why. */
 function code(text, path) {

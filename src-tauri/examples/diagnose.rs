@@ -8,7 +8,7 @@
 //!   cargo run --example diagnose
 //!   STACKVO_ROOT=/path/to/stackvo cargo run --example diagnose
 
-use stackvo_desktop_lib::{commands, engine, generator, stats::Sampler, workspace};
+use stackvo_desktop_lib::{engine, generator, inventory, stats::Sampler, workspace};
 
 fn bytes(value: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
@@ -159,7 +159,7 @@ async fn main() {
 
     // ---- projects --------------------------------------------------------
     heading("Projects");
-    match commands::list_projects(&root).await {
+    match inventory::list_projects(&root).await {
         Err(e) => println!("  \x1b[31m{e}\x1b[0m"),
         Ok(projects) => {
             let mut problem_count = 0;
@@ -214,7 +214,7 @@ async fn main() {
 
     // ---- services --------------------------------------------------------
     heading("Services");
-    match commands::list_services(&root).await {
+    match inventory::list_services(&root).await {
         Err(e) => println!("  \x1b[31m{e}\x1b[0m"),
         Ok(services) => {
             let enabled: Vec<_> = services.iter().filter(|s| s.enabled).collect();
@@ -370,7 +370,7 @@ async fn main() {
     // exists to prove the plan preserves the real file before anyone trusts
     // `hosts_apply` with it.
     heading("Hosts file");
-    if let Ok(projects) = commands::list_projects(&root).await {
+    if let Ok(projects) = inventory::list_projects(&root).await {
         let missing: Vec<String> = projects
             .iter()
             .filter(|p| p.domain.is_some() && !p.domain_configured)
@@ -497,7 +497,7 @@ async fn main() {
 
     // ---- catalog ---------------------------------------------------------
     heading("Catalog");
-    match commands::build_catalog(&root) {
+    match inventory::build_catalog(&root) {
         Err(e) => println!("  \x1b[31m{e}\x1b[0m"),
         Ok(catalog) => {
             for r in &catalog.runtimes {

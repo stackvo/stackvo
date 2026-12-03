@@ -104,5 +104,65 @@ export function useRelease(name) {
     }
   }
 
-  return { plan, tag, result, busy, error, load, build, save, loadBundle };
+  /**
+   * Pushing it, and something to run it with.
+   *
+   * The push plan is fetched after a successful build rather than offered
+   * alongside the save button, because the two refusals it carries — an
+   * unverified image, and a tag that names no registry — are the whole reason
+   * pushing is safe, and both are sentences somebody has to read before there
+   * is a button worth pressing.
+   */
+  const pushPlan = ref(null);
+  const pushing = ref(false);
+  /** The deploy recipe for this image, as text to copy. */
+  const recipe = ref('');
+
+  // The three below report on the same error line as the rest, and do not
+  // clear it first — as they did when they lived in the pane.
+  async function planPush() {
+    pushPlan.value = null;
+    try {
+      pushPlan.value = await api.releasePushPlan(name.value, tag.value || null);
+    } catch (e) {
+      error.value = e;
+    }
+  }
+
+  async function push() {
+    pushing.value = true;
+    try {
+      pushPlan.value = await api.releasePush(name.value, tag.value || null);
+    } catch (e) {
+      error.value = e;
+    } finally {
+      pushing.value = false;
+    }
+  }
+
+  async function showRecipe() {
+    try {
+      recipe.value = await api.releaseRecipe(name.value, tag.value || null);
+    } catch (e) {
+      error.value = e;
+    }
+  }
+
+  return {
+    plan,
+    tag,
+    result,
+    busy,
+    error,
+    load,
+    build,
+    save,
+    loadBundle,
+    pushPlan,
+    pushing,
+    recipe,
+    planPush,
+    push,
+    showRecipe,
+  };
 }

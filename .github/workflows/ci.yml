@@ -68,31 +68,14 @@ jobs:
           # call — can read it.
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      # Toolchain, Node, the Linux headers (on Ubuntu only), rust-cache,
+      # `npm ci`, and placeholder sidecars: `tauri.conf.json` declares two
+      # `externalBin` and `tauri-build` checks they exist on every cargo build,
+      # `cargo test` included. Placeholders are enough — nothing here bundles or
+      # runs them.
+      - uses: ./.github/actions/setup-stackvo
         with:
-          toolchain: stable
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
-
-      # Tauri's Linux build needs the webkit/gtk headers; the other two ship
-      # their webview with the OS. `libdbus-1-dev` is the keystore: on Linux the
-      # Secret Service is reached over D-Bus, and without the headers the build
-      # fails here and nowhere a developer on macOS would ever see it.
-      - name: Install Linux dependencies
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libssl-dev libdbus-1-dev
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: src-tauri
-
-      - run: npm ci
+          sidecar-stubs: 'true'
 
       # The front end is 44% of this repo; until now none of it passed through a
       # gate, while the Rust half had clippy and 100+ tests. Lint and unit tests
@@ -170,16 +153,10 @@ jobs:
             test-results/
           retention-days: 7
 
-      # `tauri.conf.json` declares two `externalBin`, and `tauri-build` checks
-      # they exist on every cargo build of this package — including a plain
-      # `cargo test`. Placeholders are enough here: nothing below bundles or
-      # runs them, and building the real pair for three platforms to satisfy an
-      # existence check would be six minutes spent on a file nobody opens.
-      - name: Placeholder sidecars, so the Rust steps can build
-        run: node tools/sidecars.mjs --stubs
-
       # Everything below runs on all three platforms, so the cfg-gated code is
-      # actually compiled somewhere rather than only written.
+      # actually compiled somewhere rather than only written. There is no
+      # `cargo check` step: clippy `--all-targets` and `cargo test` between them
+      # compile everything it did.
       #
       # `working-directory` rather than `--manifest-path`, and that is the whole
       # reason this block was rewritten. rustup resolves `rust-toolchain.toml`
@@ -189,10 +166,7 @@ jobs:
       # works around it; this job walked into it, and clippy 1.98 failed a
       # release on a lint nobody could reproduce — `tools/before-push.sh` runs
       # from inside `src-tauri` and therefore ran 1.96.1.
-      - name: Check the Rust core
-        working-directory: src-tauri
-        run: cargo check --all-targets
-
+      #
       # `--no-fail-fast`, and it is the difference between one round of this and
       # four. `cargo test` stops at the first test BINARY that fails, so a
       # Windows run reports the alphabetically-first broken file and nothing
@@ -211,7 +185,10 @@ jobs:
         working-directory: src-tauri
         run: cargo clippy --all-targets -- -D warnings
 
+      # Ubuntu only: rustfmt follows every `mod`, cfg-gated or not, so one
+      # platform formats the whole tree.
       - name: Formatting
+        if: matrix.os == 'ubuntu-latest'
         working-directory: src-tauri
         run: cargo fmt --check
 
@@ -246,14 +223,11 @@ jobs:
           # call — can read it.
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      # `xvfb` because the app opens a window and a runner has no display.
+      - uses: ./.github/actions/setup-stackvo
         with:
-          toolchain: stable
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
+          rust-cache-key: driver
+          linux-packages: xvfb
 
       # The WebDriver server `tauri-driver` proxies to is a separate package
       # from the webkit runtime the app links against, and its absence is the
@@ -262,26 +236,15 @@ jobs:
       # `webkit2gtk-driver` to `webkitgtk-webdriver` and dropped the old name;
       # 24.04 has only the old one. Asking for the new name first keeps the
       # job working on either image.
-      # `xvfb` because the app opens a window and a runner has no display.
-      - name: Install Linux dependencies
+      - name: Install the WebDriver server
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libssl-dev libdbus-1-dev xvfb
           sudo apt-get install -y webkitgtk-webdriver \
             || sudo apt-get install -y webkit2gtk-driver
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: src-tauri
-          key: driver
 
       # `--locked` so the driver this job installs is the one its lockfile
       # pins, rather than whatever resolved on the morning it ran.
       - name: Install tauri-driver
         run: cargo install tauri-driver --locked
-
-      - run: npm ci
 
       # `frontendDist` is `../dist`; without this the binary starts and serves
       # nothing, and the failure reads as an empty webview rather than as a
@@ -407,26 +370,21 @@ jobs:
           # call — can read it.
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      # `stackvo` and `stackvo-mcp` ship as `externalBin`, and `tauri-build`
+      # checks the files exist on **every** cargo build of this package —
+      # `cargo llvm-cov` included, because it builds before it measures.
+      #
+      # The placeholders were once missing, and how that failed is why it is
+      # worth a comment: both measuring steps are `continue-on-error: true`, so
+      # the build error went by as a green tick, `report` had no profiling data
+      # to re-read, and the floors gate failed two steps later on an empty JSON
+      # file — naming the gate rather than the missing sidecar. A step that goes
+      # green with its work not done is worse than one that fails.
+      - uses: ./.github/actions/setup-stackvo
         with:
-          toolchain: stable
-          components: llvm-tools-preview
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev \
-            librsvg2-dev patchelf libssl-dev libdbus-1-dev
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: src-tauri
-          key: coverage
+          rust-components: llvm-tools-preview
+          rust-cache-key: coverage
+          sidecar-stubs: 'true'
 
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
         with:
@@ -439,21 +397,6 @@ jobs:
       - name: Give the pinned toolchain its instrumentation tools
         working-directory: src-tauri
         run: rustup component add llvm-tools-preview
-
-      - run: npm ci
-
-      # `stackvo` and `stackvo-mcp` ship as `externalBin`, and `tauri-build`
-      # checks the files exist on **every** cargo build of this package —
-      # `cargo llvm-cov` included, because it builds before it measures.
-      #
-      # This step was missing, and how it failed is why it is worth a comment:
-      # both measuring steps are `continue-on-error: true`, so the build error
-      # went by as a green tick, `report` had no profiling data to re-read, and
-      # the floors gate failed two steps later on an empty JSON file — naming
-      # the gate rather than the missing sidecar. A step that goes green with
-      # its work not done is worse than one that fails.
-      - name: Placeholder sidecars, so the Rust steps can build
-        run: node tools/sidecars.mjs --stubs
 
       # `--ignore-run-fail` so a failing test still produces a report. Without
       # it `cargo llvm-cov` exits before printing the table, and this job would
@@ -530,10 +473,25 @@ jobs:
           # `.git/config`, where every later step — and every script they
           # call — can read it.
           persist-credentials: false
+          # The commit before this one, for the downgrade check below: on a
+          # pull request `HEAD^1` is the base branch's tip, on `main` the
+          # previous tip.
+          fetch-depth: 2
 
-      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+      # Nothing here builds, so no Linux headers, no rust-cache and no
+      # `npm ci`: the audit and the notices read the lockfiles.
+      - uses: ./.github/actions/setup-stackvo
         with:
-          toolchain: stable
+          rust-cache: 'false'
+          linux-deps: 'false'
+          npm-ci: 'false'
+
+      # Before the two supply checks, because when a lockfile has gone
+      # backwards they fail without naming the file. This names the crates and
+      # the fix; `tools/lock-downgrades.mjs` has the account. It used to run
+      # only in the pre-push hook, which `SKIP_BEFORE_PUSH` bypasses.
+      - name: No crate went down a version
+        run: node tools/lock-downgrades.mjs HEAD^1 HEAD
 
       - uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2
         with:
@@ -545,11 +503,6 @@ jobs:
       - name: cargo-deny
         working-directory: src-tauri
         run: cargo deny check
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-          cache: npm
 
       # Production dependencies only: a dev-only advisory does not ship to a
       # user, and failing the build on one blocks work for no gain in safety.
@@ -633,19 +586,16 @@ jobs:
           # call — can read it.
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: ./.github/actions/setup-stackvo
         with:
-          node-version: 22
+          rust: 'false'
+          linux-deps: 'false'
 
-      - run: npm ci
-
-      # Suite A, actually running. `tests/validate-contracts.spec.js` asserts
-      # the exact codes; this is the same run as a gate, so a fixture that
-      # stopped being read fails here too.
-      - name: Validate contracts against the fixture workspace
-        run: npm run test:js -- tests/validate-contracts.spec.js
-
-      # And against this tree. `--allow-no-manifests` because the repository
+      # Suite A against the fixture workspace is `tests/validate-contracts.spec.js`,
+      # which asserts the exact codes and runs in `build`'s `npm run test:js`.
+      # This job used to run it a second time.
+      #
+      # Against this tree. `--allow-no-manifests` because the repository
       # itself carries no `projects/` directory and never did — the fixture is
       # where suite A earns its place.
       - name: Validate contracts against this repository

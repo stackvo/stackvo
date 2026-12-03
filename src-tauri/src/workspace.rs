@@ -145,7 +145,7 @@ pub fn app_root() -> PathBuf {
         }
     }
 
-    dirs::home_dir()
+    crate::appdir::home()
         .unwrap_or_else(std::env::temp_dir)
         .join(".stackvo")
 }
@@ -197,8 +197,7 @@ pub fn require_projects_root(app_root: &Path) -> Result<PathBuf> {
 pub fn point_at_projects(app_root: &Path, projects: &Path) -> Result<()> {
     std::fs::create_dir_all(app_root)
         .map_err(|e| Error::io(format!("creating {}", app_root.display()), e))?;
-    std::fs::write(projects_pointer(app_root), projects.display().to_string())
-        .map_err(|e| Error::io("saving the project directory", e))
+    crate::atomic::write(&projects_pointer(app_root), &projects.display().to_string())
 }
 
 /// Where the first-run setup records that it finished.
@@ -334,20 +333,16 @@ pub fn project_dir(root: &Path, name: &str) -> Result<PathBuf> {
 /// Pull a single key out of a `.env` without loading the whole file into a map.
 /// Uses the same naive first-`=` split the Bash loader and the Node parser use,
 /// per `contracts/env.schema.json` → `parsing.rules`.
+///
+/// The **first** assignment wins and the value is returned as written, quotes
+/// and all — unlike [`crate::dashboards::value_in`], which reads a project's
+/// `.env` with dotenv's last-wins rule.
 fn read_env_value(env_file: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(env_file).ok()?;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        if let Some((k, v)) = line.split_once('=') {
-            if k.trim() == key {
-                return Some(v.trim().to_string());
-            }
-        }
-    }
-    None
+    let value = crate::config::assignments(&text)
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.to_string());
+    value
 }
 
 /// Where a pre-split install recorded the one directory it managed.

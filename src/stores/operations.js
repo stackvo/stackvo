@@ -20,6 +20,12 @@ export const useOperationsStore = defineStore('operations', () => {
   const busy = ref({});
 
   let teardown = null;
+  /**
+   * The `listenAll` still resolving, if any. A second `bind` while it is in
+   * flight must not subscribe twice, and an `unbind` in the meantime must
+   * still take down what lands afterwards.
+   */
+  let binding = null;
 
   const active = computed(() =>
     Object.values(operations.value).filter((op) => op.state === 'running')
@@ -85,6 +91,10 @@ export const useOperationsStore = defineStore('operations', () => {
   /** Wire up every event stream once, at app boot. */
   async function bind() {
     if (teardown) return;
+    if (binding) {
+      await binding;
+      return;
+    }
 
     const names = [
       ...EVENTS.build,
@@ -95,7 +105,7 @@ export const useOperationsStore = defineStore('operations', () => {
       ...EVENTS.service,
     ];
 
-    teardown = await listenAll(names, (name, payload) => {
+    const pending = listenAll(names, (name, payload) => {
       const [domain, verb] = name.split(':');
       const subject = payload?.subject ?? payload?.project ?? payload?.service ?? 'stack';
       const id = payload?.operationId;
@@ -144,9 +154,26 @@ export const useOperationsStore = defineStore('operations', () => {
         );
       }
     });
+
+    binding = pending;
+    let off;
+    try {
+      off = await pending;
+    } catch (e) {
+      if (binding === pending) binding = null;
+      throw e;
+    }
+    if (binding !== pending) {
+      // Unbound while subscribing.
+      off();
+      return;
+    }
+    binding = null;
+    teardown = off;
   }
 
   function unbind() {
+    binding = null;
     if (teardown) teardown();
     teardown = null;
   }

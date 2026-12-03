@@ -167,11 +167,16 @@ pub fn enabled_in(prefs: &serde_json::Value, project: &str) -> bool {
 /// Called from the watcher thread, which is not async and must not block: a
 /// `docker exec` that took a second would stall every file event behind it. So
 /// the check is cheap and synchronous, and the command itself goes onto the
-/// async runtime.
+/// async runtime the caller hands in — the app's, captured where the watcher is
+/// started, so this module needs no idea whose runtime it is.
 ///
 /// Every outcome is emitted, failures included. A reload that silently did not
 /// happen is the same experience as the bug this feature removes.
-pub fn reload_if_enabled(app: &tauri::AppHandle, project: String) {
+pub fn reload_if_enabled(
+    sink: &std::sync::Arc<dyn crate::progress::ProgressSink>,
+    runtime: &tokio::runtime::Handle,
+    project: String,
+) {
     let prefs = crate::appdir::config()
         .map(|dir| dir.join("preferences.json"))
         .and_then(|path| std::fs::read_to_string(path).ok())
@@ -182,8 +187,8 @@ pub fn reload_if_enabled(app: &tauri::AppHandle, project: String) {
         return;
     }
 
-    let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
+    let sink = std::sync::Arc::clone(sink);
+    runtime.spawn(async move {
         let args = reload_args(&project);
         let mut lines = Vec::new();
         let result = crate::runner::stream("docker", &args, std::path::Path::new("."), |line| {
@@ -192,8 +197,8 @@ pub fn reload_if_enabled(app: &tauri::AppHandle, project: String) {
         .await;
 
         let ok = result.as_ref().map(|o| o.success).unwrap_or(false);
-        crate::events::emit(
-            &handle,
+        crate::progress::emit(
+            sink.as_ref(),
             "octane:reloaded",
             serde_json::json!({
                 "project": project,

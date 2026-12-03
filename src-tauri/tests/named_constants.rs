@@ -31,12 +31,17 @@
 //! reason `theme-colours.spec.js` excludes them — this repository writes the
 //! bug down in the file the fix lives in, and a scanner that read the
 //! explanation would fail on the sentence explaining why it must not.
+//!
+//! ## The service ports, the same rule over numbers
+//!
+//! `config::SERVICE_PORTS` is the one table of container and UI ports, and the
+//! last test here holds every number in it to that table the same way —
+//! production code only, comments out, and string contents out too, for the
+//! reason given at `code_only`.
+
+mod common;
 
 use std::collections::BTreeMap;
-
-fn src_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
-}
 
 /// A module's production half, with comments stripped.
 ///
@@ -61,18 +66,16 @@ fn production(text: &str) -> String {
     out
 }
 
-/// Every `src/*.rs`, by file name, production only.
+/// Every module under `src/`, by file name, production only — the command
+/// layer as one entry, as `common::modules` names it.
 fn modules() -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for entry in std::fs::read_dir(src_dir()).expect("src/").flatten() {
-        let path = entry.path();
-        if path.extension().is_some_and(|e| e == "rs") {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            let text = std::fs::read_to_string(&path).unwrap_or_default();
-            out.insert(name, production(&text));
-        }
-    }
-    out
+    common::modules()
+        .into_iter()
+        .map(|(name, text)| {
+            let text = production(&text);
+            (name, text)
+        })
+        .collect()
 }
 
 /// The two values that are settings and nothing else, and their one home.
@@ -182,4 +185,183 @@ fn the_embedded_defaults_are_the_constants() {
         env.get("SUPPORTED_SERVERS_DEFAULT"),
         Some(stackvo_desktop_lib::config::DEFAULT_SERVER)
     );
+}
+
+// ------------------------------------------------------------- service ports
+
+/// Numbers in `config::SERVICE_PORTS` that also mean something else in code,
+/// and so cannot be banned as literals elsewhere.
+///
+/// `3000` is Grafana's UI port **and** the default port of every node dev
+/// server this app detects — `detect`, `manifest`, `devserver` and
+/// `component` write it for the second reason, which has nothing to do with
+/// Grafana.
+const PORTS_WITH_ANOTHER_MEANING: [u16; 1] = [3000];
+
+/// A module's code with its test module, its comments and the contents of its
+/// string and char literals removed.
+///
+/// Stricter about the boundary than [`production`]: that one cuts at the first
+/// top-level `#[cfg(test)]`, and `generator.rs` has a test-only *function* long
+/// before its test module, which would hide the Traefik table from this scan.
+/// Strings go because a port inside one is prose, an example a person approves
+/// verbatim, or a row the contract scrapers read as text — each of those is
+/// held to the catalogue by its own unit test (`config`, `provider`).
+fn code_only(text: &str) -> String {
+    let body = match text.find("\n#[cfg(test)]\nmod tests") {
+        Some(i) => &text[..i],
+        None => text,
+    };
+    let chars: Vec<char> = body.chars().collect();
+    let mut out = String::with_capacity(body.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '/' && next == Some('/') {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && next == Some('*') {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i += 2;
+            continue;
+        }
+        let ident_before = i > 0 && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_');
+        if c == 'r' && !ident_before && matches!(next, Some('"') | Some('#')) {
+            let mut j = i + 1;
+            let mut hashes = 0;
+            while chars.get(j) == Some(&'#') {
+                hashes += 1;
+                j += 1;
+            }
+            if chars.get(j) == Some(&'"') {
+                j += 1;
+                loop {
+                    if j >= chars.len() {
+                        break;
+                    }
+                    if chars[j] == '"' && (1..=hashes).all(|h| chars.get(j + h) == Some(&'#')) {
+                        j += 1 + hashes;
+                        break;
+                    }
+                    j += 1;
+                }
+                out.push_str("\"\"");
+                i = j;
+                continue;
+            }
+        }
+        if c == '"' {
+            i += 1;
+            while i < chars.len() && chars[i] != '"' {
+                if chars[i] == '\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            i += 1;
+            out.push_str("\"\"");
+            continue;
+        }
+        if c == '\'' {
+            // A char literal (`'"'`, `'\''`), not a lifetime.
+            if next == Some('\\') {
+                let mut j = i + 2;
+                while j < chars.len() && chars[j] != '\'' {
+                    j += 1;
+                }
+                i = j + 1;
+                out.push_str("''");
+                continue;
+            }
+            if chars.get(i + 2) == Some(&'\'') {
+                i += 3;
+                out.push_str("''");
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+/// Where `literal` stands as a whole number in `code`.
+fn numeric_literal_count(code: &str, literal: &str) -> usize {
+    code.match_indices(literal)
+        .filter(|(at, _)| {
+            let before = code[..*at].chars().next_back();
+            let after = code[at + literal.len()..].chars().next();
+            !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                && !after.is_some_and(|c| c.is_ascii_digit() || c == '.')
+        })
+        .count()
+}
+
+/// The service→port catalogue is written once.
+///
+/// The mapping used to be written four times — a seventeen-arm `match` in
+/// `agentctx`, `db::default_port`, the Traefik table in `generator` and the
+/// mail catcher's UI fallback — and nothing tied them together, so a port
+/// changed in one place was a connection string, a route or a dump that
+/// pointed at the old one. A catalogued port written as a number anywhere
+/// else is that second copy coming back.
+#[test]
+fn a_catalogued_service_port_is_written_only_in_the_catalogue() {
+    let catalogue = stackvo_desktop_lib::config::SERVICE_PORTS;
+    assert!(catalogue.len() > 10, "the catalogue was not read");
+
+    let mut ports: Vec<u16> = catalogue
+        .iter()
+        .flat_map(|s| [s.port, s.ui_port])
+        .flatten()
+        .filter(|p| !PORTS_WITH_ANOTHER_MEANING.contains(p))
+        .collect();
+    ports.sort();
+    ports.dedup();
+
+    let mut offenders = Vec::new();
+    for (name, text) in common::modules() {
+        if name == "config.rs" {
+            continue;
+        }
+        let code = code_only(&text);
+        for port in &ports {
+            let n = numeric_literal_count(&code, &port.to_string());
+            if n > 0 {
+                offenders.push(format!("{name}: {port} ×{n}"));
+            }
+        }
+    }
+
+    assert!(
+        offenders.is_empty(),
+        "a service port from config::SERVICE_PORTS is written as a number outside \
+         config.rs: {offenders:?}\n\
+         Read it with `config::service_ports(id)` — a second copy is a second \
+         answer the next change to the catalogue will miss."
+    );
+}
+
+/// The scanner itself: a duplicated port in code is found, the same number in
+/// a string, a comment or an identifier is not.
+#[test]
+fn the_port_scan_sees_code_and_nothing_else() {
+    let code = code_only(
+        "fn a() -> u16 { 3306 }\n\
+         // 3306 in a comment\n\
+         const S: &str = \"--port=3306\";\n\
+         const R: &str = r#\"{\"port\": 3306}\"#;\n\
+         fn b() -> char { '\"' }\n\
+         fn port_3306x() -> u16 { 13306 + 33060 }\n\
+         fn c() -> u16 { 3306u16 }\n\
+         #[cfg(test)]\nmod tests { const P: u16 = 3306; }\n",
+    );
+    assert_eq!(numeric_literal_count(&code, "3306"), 2, "{code}");
 }

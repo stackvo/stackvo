@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createPinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The editor itself, inside the container.
@@ -28,28 +25,11 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
-const { i18n } = await import('@/i18n');
 const EditorPane = (await import('@/components/project/EditorPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const URI = 'vscode-remote://attached-container+7b2263/var/www/html';
 
@@ -101,7 +81,7 @@ const mountPane = () =>
     // Pinia because the one caveat this pane can act on carries a
     // `RemedyAlert`, which reads the operations store rather than handing the
     // work back to the page through an emit.
-    { global: { plugins: [createPinia(), vuetify, i18n] } }
+    { global: globalOptions({ pinia: true }) }
   );
 
 beforeEach(() => {
@@ -134,8 +114,7 @@ describe('the button', () => {
    */
   it('shows the reason the boundary refused', async () => {
     const { StackvoError } = await import('@/lib/ipc');
-    const error = new StackvoError('stackvo-shop is not running.');
-    error.code = 'NOT_FOUND';
+    const error = new StackvoError({ code: 'NOT_FOUND', message: 'stackvo-shop is not running.' });
     replies.editorAttach = () => Promise.reject(error);
 
     const wrapper = mountPane();

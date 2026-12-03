@@ -1,7 +1,7 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useAgentRules } from '@/composables/useAgentRules';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -37,59 +37,12 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const rows = ref([]);
-const error = ref(null);
-const loading = ref(false);
-const busy = ref(null);
+const { rows, error, loading, busy, load, apply, remove } = useAgentRules(toRef(props, 'name'));
 
 /** Absent, current, or written by an older release. */
 function state(row) {
   if (!row.installed) return 'absent';
   return row.current ? 'installed' : 'stale';
-}
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    // Only the workspace half. The global rows are about the machine and are
-    // Settings' question, not this page's.
-    rows.value = asList(await api.rulesStatus(props.name)).filter((r) => r.scope === 'workspace');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function apply(row) {
-  busy.value = row.id;
-  error.value = null;
-  try {
-    await api.rulesApply(row.id, 'workspace', props.name);
-    await load();
-  } catch (e) {
-    // Re-read first, then report: a failed write may still have changed the
-    // file, and a row describing the old state would be a claim nobody checked.
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-async function remove(row) {
-  busy.value = row.id;
-  error.value = null;
-  try {
-    await api.rulesRemove(row.id, 'workspace', props.name);
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
 }
 
 onMounted(load);

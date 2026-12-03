@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { VCombobox, VTextField } from 'vuetify/components';
-import { api, asList } from '@/lib/ipc';
+import { useInstanceConfig } from '@/composables/useInstanceConfig';
 import { settingLabel } from '@/lib/manifest';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
@@ -88,6 +88,8 @@ const blocked = computed(
     !!plan.value?.refused || missing.value.length > 0 || portRows.value.some((row) => badPort(row))
 );
 
+const config = useInstanceConfig();
+
 async function load() {
   if (!props.target) return;
   loading.value = true;
@@ -96,13 +98,12 @@ async function load() {
   values.value = {};
   ports.value = {};
   try {
-    const answer = await api.instancePlan(props.target.service, props.target.version);
-    plan.value = answer;
     // Seeded from the plan rather than left empty: this form is a chance to
     // change what a package ships with, not a demand to retype it.
-    for (const row of asList(answer?.settings)) values.value[row.key] = row.value ?? '';
-    for (const row of asList(answer?.ports))
-      ports.value[row.name] = row.host ? String(row.host) : '';
+    const seeded = await config.plan(props.target.service, props.target.version);
+    plan.value = seeded.answer;
+    values.value = seeded.values;
+    ports.value = seeded.ports;
   } catch (e) {
     error.value = e;
   } finally {

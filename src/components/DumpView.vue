@@ -1,7 +1,10 @@
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useDebugBridge } from '@/composables/useDebugBridge';
+import { time } from '@/lib/format';
+import { useCopyTick } from '@/composables/useCopyTick';
+import { usePolling } from '@/composables/usePolling';
 import { useAppStore } from '@/stores/app';
 import { isFlat, summary, text as valueText } from '@/lib/dumpnode';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -34,6 +37,7 @@ const props = defineProps({
 
 const { t } = useI18n();
 const app = useAppStore();
+const bridge = useDebugBridge();
 
 const rows = ref([]);
 const search = ref('');
@@ -55,7 +59,7 @@ const error = ref(null);
  */
 const paused = ref(false);
 const pending = ref([]);
-const copied = ref(false);
+const { copied, copy } = useCopyTick();
 
 /**
  * Which rows are open, by `seq`.
@@ -78,7 +82,12 @@ const open = ref(new Set());
  */
 let cursors = {};
 let seq = 0;
-let timer = null;
+/**
+ * Bumped whenever `cursors` is reset. A poll that started before the reset
+ * checks it after every await and gives up, rather than writing an old
+ * cursor (and the rows that came with it) back over the new start.
+ */
+let generation = 0;
 
 /** Which projects this scope polls: one, or every one that is capturing. */
 const followed = computed(() =>
@@ -130,18 +139,15 @@ function projectItemProps(item) {
 }
 
 async function loadOverview() {
-  try {
-    overview.value = asList(await api.debugBridgeOverview());
-  } catch {
-    overview.value = [];
-  }
+  overview.value = await bridge.overview();
 }
 
-async function poll() {
+async function poll(gen) {
   for (const project of followed.value) {
     try {
       const since = cursors[project] ?? 0;
-      const { total, events } = await api.debugBridgeEvents(project, since);
+      const { total, events } = await bridge.events(project, since);
+      if (gen !== generation) return;
       if (total < since) {
         // Cleared or rotated underneath us. Drop what came from that project
         // and start again rather than showing a list that can never grow.
@@ -173,28 +179,32 @@ async function poll() {
 }
 
 async function tick() {
+  const gen = generation;
   await loadOverview();
-  await poll();
+  if (gen === generation) await poll(gen);
 }
 
+// One tick at a time: a slow one used to overlap the next, read the same
+// cursor and prepend the same events twice.
+const poller = usePolling(tick, 1000, { immediate: true });
+
 function restart() {
-  clearInterval(timer);
+  generation += 1;
   rows.value = [];
   open.value.clear();
   cursors = {};
-  timer = setInterval(tick, 1000);
-  tick();
+  poller.start();
 }
 
 watch(() => [props.project, props.scope], restart, { immediate: true });
-onUnmounted(() => clearInterval(timer));
 
 async function setCapture(project, on) {
   busy.value = project;
   error.value = null;
   try {
-    await api.debugBridgeSet(project, !!on);
-    await tick();
+    await bridge.setCapture(project, on);
+    // The switch reads the overview; the next tick brings the events.
+    await loadOverview();
   } catch (e) {
     error.value = e;
   } finally {
@@ -236,23 +246,18 @@ async function copyRow(row) {
 }
 
 async function copyText(text) {
-  try {
-    await navigator.clipboard.writeText(text);
-    copied.value = true;
-    setTimeout(() => (copied.value = false), 1200);
-  } catch {
-    /* clipboard unavailable */
-  }
+  await copy(text, 'dumps');
 }
 
 async function clearAll() {
   for (const project of followed.value) {
     try {
-      await api.debugBridgeClear(project);
+      await bridge.clear(project);
     } catch (e) {
       error.value = e;
     }
   }
+  generation += 1;
   rows.value = [];
   open.value.clear();
   cursors = {};
@@ -396,7 +401,7 @@ function shortFile(file) {
 }
 
 function clock(at) {
-  return new Date((at ?? 0) * 1000).toLocaleTimeString();
+  return time((at ?? 0) * 1000);
 }
 
 /**
@@ -409,7 +414,7 @@ function openSource(row) {
   const root = app.workspace?.projectsDir;
   if (!root || !row.file) return;
   const relative = String(row.file).replace(/^\/var\/www\/html\/?/, '');
-  api.openInEditor(`${root}/${row.project}/${relative}`).catch(() => {});
+  bridge.openInEditor(`${root}/${row.project}/${relative}`);
 }
 </script>
 
@@ -562,12 +567,12 @@ function openSource(row) {
         icon
         variant="text"
         size="small"
-        :color="copied ? 'success' : undefined"
+        :color="copied === 'dumps' ? 'success' : undefined"
         :aria-label="t('dumps.copy')"
         :disabled="!visible.length"
         @click="copyVisible"
       >
-        <v-icon>{{ copied ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
+        <v-icon>{{ copied === 'dumps' ? 'mdi-check' : 'mdi-content-copy' }}</v-icon>
         <v-tooltip activator="parent">{{ t('dumps.copy') }}</v-tooltip>
       </v-btn>
 

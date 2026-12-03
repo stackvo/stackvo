@@ -181,7 +181,6 @@ getrandom = "0.3"
 # for one method, one path and one header. The same choice was measured for
 # the TUI, and `tests/driver/webdriver.js` for WebDriver; this is the third.
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process", "io-util", "io-std", "net"] }
-thiserror = "2"
 dirs = "6"
 
 # Filesystem watching for projects/*/stackvo.json.

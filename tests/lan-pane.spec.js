@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The name a phone on the same Wi-Fi can open the project at.
@@ -23,29 +21,12 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
-const { i18n } = await import('@/i18n');
 const en = (await import('@/i18n/locales/en.js')).default;
 const LanPane = (await import('@/components/project/LanPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 /** A status with this project sharing on a working address. */
 const SHARING = {
@@ -62,7 +43,7 @@ const mountPane = (name = 'shop') =>
       props: ['name'],
       template: '<v-app><LanPane :name="name" /></v-app>',
     },
-    { props: { name }, global: { plugins: [vuetify, i18n] } }
+    { props: { name }, global: globalOptions() }
   );
 
 beforeEach(() => {

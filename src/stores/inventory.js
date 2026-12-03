@@ -44,29 +44,45 @@ export const useInventoryStore = defineStore('inventory', () => {
     return groups;
   });
 
+  /**
+   * Latest wins. Several events can ask for a reload in one burst, and the
+   * answers need not come back in order — an older list landing last would
+   * overwrite a newer one. Only the most recent call writes.
+   */
+  let projectsSeq = 0;
+  let servicesSeq = 0;
+
   async function loadProjects() {
+    const mine = ++projectsSeq;
     loadingProjects.value = true;
     projectsError.value = null;
     try {
-      projects.value = asList(await api.projectsList());
+      const list = asList(await api.projectsList());
+      if (mine === projectsSeq) projects.value = list;
     } catch (e) {
-      projectsError.value = e;
-      projects.value = [];
+      if (mine === projectsSeq) {
+        projectsError.value = e;
+        projects.value = [];
+      }
     } finally {
-      loadingProjects.value = false;
+      if (mine === projectsSeq) loadingProjects.value = false;
     }
   }
 
   async function loadServices() {
+    const mine = ++servicesSeq;
     loadingServices.value = true;
     servicesError.value = null;
     try {
-      services.value = asList(await api.servicesList());
+      const list = asList(await api.servicesList());
+      if (mine === servicesSeq) services.value = list;
     } catch (e) {
-      servicesError.value = e;
-      services.value = [];
+      if (mine === servicesSeq) {
+        servicesError.value = e;
+        services.value = [];
+      }
     } finally {
-      loadingServices.value = false;
+      if (mine === servicesSeq) loadingServices.value = false;
     }
   }
 

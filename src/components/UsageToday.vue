@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import HelpButton from '@/components/HelpButton.vue';
-import { api, asList } from '@/lib/ipc';
+import { usePolling } from '@/composables/usePolling';
+import { useUsage } from '@/composables/useUsage';
 
 /**
  * What Docker actually cost on this machine today.
@@ -20,38 +21,15 @@ import { api, asList } from '@/lib/ipc';
  */
 const { t } = useI18n();
 
-const report = ref(null);
-const error = ref(null);
-const budgets = ref({});
-let timer = null;
+const { report, rows, error, budgets, load, loadBudgets, saveBudgets } = useUsage();
 
-async function load() {
-  try {
-    report.value = await api.usageReport();
-    error.value = null;
-  } catch (e) {
-    // Kept on screen rather than blanking the card: "I could not read the
-    // record" and "nothing has run today" are different answers.
-    error.value = e;
-  }
-}
-
-async function loadBudgets() {
-  try {
-    budgets.value = (await api.prefsGet())?.usageBudgets ?? {};
-  } catch {
-    // A preferences file that cannot be read is a card with no budgets on it,
-    // which is what a machine with none set looks like anyway.
-    budgets.value = {};
-  }
-}
+const poller = usePolling(load, 60_000);
 
 onMounted(() => {
   load();
   loadBudgets();
-  timer = setInterval(load, 60_000);
+  poller.start();
 });
-onBeforeUnmount(() => clearInterval(timer));
 
 // ---- the budget, set where the cost is shown -------------------------------
 //
@@ -88,13 +66,10 @@ async function saveBudget() {
     delete next[name];
   }
 
-  await api.prefsSet({ usageBudgets: next });
-  budgets.value = next;
+  await saveBudgets(next);
   editing.value = null;
   await load();
 }
-
-const rows = computed(() => asList(report.value?.rows));
 
 /** `38 min` — CPU seconds are the unit `time` reports; minutes are the unit
  *  somebody has a feel for. */

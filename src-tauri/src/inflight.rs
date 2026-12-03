@@ -38,10 +38,9 @@ impl Registry {
     /// other, and so the whole-stack commands serialise against each other.
     pub fn acquire(&self, key: impl Into<String>) -> Result<Guard> {
         let key = key.into();
-        let mut busy = self
-            .busy
-            .lock()
-            .map_err(|_| Error::new(Code::IoError, "in-flight lock poisoned"))?;
+        // A panic while holding the set leaves it intact, so recover it rather
+        // than refuse every later claim app-wide.
+        let mut busy = self.busy.lock().unwrap_or_else(|p| p.into_inner());
 
         if !busy.insert(key.clone()) {
             return Err(Error::new(
@@ -61,7 +60,10 @@ impl Registry {
     /// is stale the moment it is returned, so no caller should branch on it.
     #[cfg(test)]
     fn is_busy(&self, key: &str) -> bool {
-        self.busy.lock().map(|b| b.contains(key)).unwrap_or(false)
+        self.busy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains(key)
     }
 }
 
@@ -76,9 +78,12 @@ pub struct Guard {
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Ok(mut busy) = self.busy.lock() {
-            busy.remove(&self.key);
-        }
+        // Skipping this on a poisoned lock would leave the subject busy until
+        // a restart.
+        self.busy
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.key);
     }
 }
 
@@ -146,6 +151,29 @@ mod tests {
 
         assert!(result.is_err());
         assert!(!reg.is_busy("project:shop"));
+    }
+
+    /// A panic while the set itself is locked poisons it. That must not turn
+    /// every later claim into a failure, nor leak the claims still held.
+    #[test]
+    fn a_poisoned_registry_still_claims_and_releases() {
+        let reg = Registry::new();
+        let held = reg.acquire("project:shop").unwrap();
+
+        let busy = Arc::clone(&reg.busy);
+        let _ = std::thread::spawn(move || {
+            let _locked = busy.lock().unwrap();
+            panic!("poison the set");
+        })
+        .join();
+        assert!(reg.busy.is_poisoned());
+
+        drop(held);
+        assert!(!reg.is_busy("project:shop"), "released despite the poison");
+        let _again = reg
+            .acquire("project:shop")
+            .expect("claimable despite the poison");
+        assert!(reg.acquire("project:shop").is_err(), "and still exclusive");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useTooling } from '@/composables/useTooling';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import { useCopyTick } from '@/composables/useCopyTick';
@@ -30,21 +30,19 @@ import { toolingOwnAbout, toolingWhy } from '@/lib/catalogue-text';
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const status = ref({
-  binDir: null,
-  onPath: false,
-  currentShell: null,
-  own: [],
-  shells: [],
-  tools: [],
-});
-const error = ref(null);
-const loading = ref(false);
-const busy = ref(null);
-
-/** Both commands, or neither: a checkout with nothing built is a real state. */
-const built = computed(() => status.value.own.some((row) => row.built));
-const linked = computed(() => status.value.own.some((row) => row.linked));
+const {
+  status,
+  error,
+  loading,
+  busy,
+  built,
+  linked,
+  load,
+  addPath,
+  removePath,
+  installTool,
+  removeTool,
+} = useTooling();
 
 /**
  * Shells with a startup file first, then the rest.
@@ -67,52 +65,6 @@ function shellState(row) {
 function installable(tool) {
   return Boolean(tool.offers) && tool.availableHere;
 }
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    const next = await api.toolingStatus();
-    status.value = {
-      ...next,
-      // `asList`, not the value: a command that answers with nothing must not
-      // leave the computeds above iterating `undefined`.
-      own: asList(next?.own),
-      shells: asList(next?.shells),
-      tools: asList(next?.tools),
-    };
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-/**
- * Re-read first, then report.
- *
- * The order every pane in this directory settled on: a failed write may still
- * have changed something, and a row showing the old state would be a claim
- * nobody checked. `load()` clears the error on the way in, so it is set after.
- */
-async function act(key, fn) {
-  busy.value = key;
-  error.value = null;
-  try {
-    await fn();
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-const addPath = (row) => act(`shell:${row.id}`, () => api.toolingPathApply(row.id));
-const removePath = (row) => act(`shell:${row.id}`, () => api.toolingPathRemove(row.id));
-const installTool = (tool) => act(`tool:${tool.id}`, () => api.toolingInstall(tool.id));
-const removeTool = (tool) => act(`tool:${tool.id}`, () => api.toolingRemove(tool.id));
 
 onMounted(load);
 

@@ -12,7 +12,15 @@ export default [
     // and regenerated locally by anyone who runs the docs server — never
     // source, and its vendor assets (a minified search worker, `lunr.js`)
     // are not written to this project's style.
-    ignores: ['dist/**', 'src-tauri/**', 'node_modules/**', 'coverage/**', '.vitest/**', 'site/**', '.venv/**'],
+    ignores: [
+      'dist/**',
+      'src-tauri/**',
+      'node_modules/**',
+      'coverage/**',
+      '.vitest/**',
+      'site/**',
+      '.venv/**',
+    ],
   },
 
   js.configs.recommended,
@@ -137,6 +145,32 @@ export default [
         // is how the driver suite hung for 55 minutes.
         AbortSignal: 'readonly',
       },
+    },
+  },
+
+  {
+    // ARCHITECTURE.md §4: a view composes panes, a pane owns markup, a
+    // composable owns state, and only the composable talks to `api`. A call in
+    // a `.vue` file is also a call `npm run types:tsc` never sees — it checks
+    // `src/**/*.js` against `ipc.d.ts`, so moving the call is what gets its
+    // arguments type-checked.
+    //
+    // "error" since the count reached zero: no `.vue` file imports the
+    // boundary any more, so a new one is a regression rather than a backlog.
+    files: ['src/**/*.vue'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@/lib/ipc',
+              message:
+                'Components do not call the boundary. Put the call in a composable under src/composables/ (or a store) and use that here.',
+            },
+          ],
+        },
+      ],
     },
   },
 ];

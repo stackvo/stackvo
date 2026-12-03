@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useSecrets } from '@/composables/useSecrets';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
@@ -21,122 +21,36 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
  */
 const { t } = useI18n();
 
-const status = ref({ available: false, keys: [] });
-const error = ref(null);
-const busy = ref(null);
-const loading = ref(false);
-
 /**
- * The other direction.
+ * The scan is the other direction: this pane moves a credential out of `.env`
+ * once somebody knows there is one, and nothing said *"there is one, and it is
+ * also in a file git is tracking"* until the repository was already public.
+ * Asked rather than run on mount — it reads every tracked file in a repository.
  *
- * This pane moves a credential out of `.env` once somebody knows there is one.
- * Nothing said *"there is one, and it is also in a file git is tracking"* — so
- * nobody found out until the repository was already public. Asked rather than
- * run on mount: it reads every tracked file in a repository, which is work
- * nobody asked for while they were looking at a list of keys.
+ * The repair does the mechanical half and the result says the rest: the common
+ * half-fix is deleting the file in a later commit, which leaves every value in
+ * the history. See `useSecrets`.
  */
-const scan = ref(null);
-const scanning = ref(false);
-const scanError = ref(null);
-
-/**
- * Whether anything found is a **model provider's** key.
- *
- * Not a severity — every finding here is a credential and none is more of one
- * than the others. What these three share is a second question, and it is one
- * this app already answers from Docker rather than by inference: an application
- * that sends every request to an outside model is one where *"which of my
- * containers can reach the internet at all"* stops being theoretical. The
- * sentence points at the egress card that answers it.
- */
-const MODEL_PROVIDER_RULES = ['openaiKey', 'googleApiKey', 'anthropicKey'];
-const modelKeyFound = computed(() =>
-  (scan.value?.findings ?? []).some((finding) => MODEL_PROVIDER_RULES.includes(finding.rule))
-);
-const projects = ref([]);
-/** `null` scans only this machine's `.env`; a project adds its repository. */
-const project = ref(null);
-
-async function findLeaks() {
-  scanning.value = true;
-  scanError.value = null;
-  try {
-    scan.value = await api.leaksScan(project.value ?? undefined);
-  } catch (e) {
-    scan.value = null;
-    scanError.value = e;
-  } finally {
-    scanning.value = false;
-  }
-}
-
-/**
- * The repair, and the two halves it does not do.
- *
- * A finding people cannot act on is a finding they turn off — and this one is
- * easy to get half right: the common half-fix is deleting the file in a later
- * commit, which takes it out of the working tree and leaves every value in the
- * history. So the button does the mechanical part and the result says the rest.
- */
-const untracking = ref(false);
-const untracked = ref(null);
-
-async function untrackEnv() {
-  untracking.value = true;
-  scanError.value = null;
-  try {
-    untracked.value = await api.envUntrack(project.value);
-    // Re-read, so the finding that prompted this stops being on screen once it
-    // is no longer true.
-    scan.value = await api.leaksScan(project.value ?? undefined);
-  } catch (e) {
-    untracked.value = null;
-    scanError.value = e;
-  } finally {
-    untracking.value = false;
-  }
-}
-
-const moved = computed(() => status.value.keys.filter((k) => k.moved));
-const broken = computed(() => moved.value.filter((k) => !k.resolvable));
-
-/** Keys with no value are not offered: there is nothing to move. */
-const rows = computed(() => status.value.keys.filter((k) => k.set));
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    status.value = await api.secretsStatus();
-    // Not fatal: a machine with no workspace still has a keystore and a list.
-    projects.value = (await api.projectsList().catch(() => []))?.map((p) => p.name) ?? [];
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function toggle(row) {
-  busy.value = row.key;
-  error.value = null;
-  try {
-    if (row.moved) await api.secretRestore(row.key);
-    else await api.secretMove(row.key);
-    await load();
-  } catch (e) {
-    // Re-read first, then report. A failed move may still have written the
-    // keystore entry, so a row showing the old state would be a claim about the
-    // disk that nobody checked — but `load()` clears `error` on the way in, so
-    // setting it before the re-read wipes the only thing that told the user
-    // anything happened. The test that caught this asserted the message was on
-    // screen; the pane was showing a fresh, silent, apparently-fine list.
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
+const {
+  status,
+  error,
+  busy,
+  loading,
+  scan,
+  scanning,
+  scanError,
+  project,
+  projects,
+  modelKeyFound,
+  untracking,
+  untracked,
+  broken,
+  rows,
+  findLeaks,
+  untrackEnv,
+  load,
+  toggle,
+} = useSecrets();
 
 onMounted(load);
 </script>

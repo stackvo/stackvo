@@ -1,42 +1,48 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { useTheme } from 'vuetify';
 import { useI18n } from 'vue-i18n';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { useAppStore } from '@/stores/app';
-import { usePreferences } from '@/composables/usePreferences';
+import { usePrefsStore } from '@/stores/prefs';
 import { useMetricsStore } from '@/stores/metrics';
 import { useInventoryStore } from '@/stores/inventory';
 import { useOperationsStore } from '@/stores/operations';
 import { useAppearanceStore } from '@/stores/appearance';
-import { setLocale } from '@/i18n';
-import { api, asList } from '@/lib/ipc';
-import { listenAll, REFRESH_TRIGGERS } from '@/lib/events';
-import { runtimeLook } from '@/lib/manifest';
-import { channelOf, checkForUpdate, updatesConfigured } from '@/lib/updates';
-import OperationConsole from '@/components/OperationConsole.vue';
+import { usePolling } from '@/composables/usePolling';
+import { provideShellError } from '@/composables/useShellError';
+import { useShellGates } from '@/composables/useShellGates';
+import { useShellShortcuts } from '@/composables/useShellShortcuts';
+import { useTraySubscriptions } from '@/composables/useTraySubscriptions';
+import { useCrashNotice } from '@/composables/useCrashNotice';
+import { useUpdater } from '@/composables/useUpdater';
+import { lazyComponent } from '@/lib/lazy';
 import { toasts } from '@/lib/toast';
-import { notify } from '@/lib/notify';
+import OperationConsole from '@/components/OperationConsole.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
-import ConfirmDialog from '@/components/ConfirmDialog.vue';
-import RequirementsGate from '@/components/RequirementsGate.vue';
-import BootstrapGate from '@/components/BootstrapGate.vue';
-import WelcomeTour from '@/components/WelcomeTour.vue';
-import CatalogueGate from '@/components/CatalogueGate.vue';
-import MigrationGate from '@/components/MigrationGate.vue';
-import NewProjectDrawer from '@/components/NewProjectDrawer.vue';
+import AppBar from '@/components/AppBar.vue';
+import AppNavDrawer from '@/components/AppNavDrawer.vue';
+import AppProjectsDrawer from '@/components/AppProjectsDrawer.vue';
+import AppGates from '@/components/AppGates.vue';
 import CloseDialog from '@/components/CloseDialog.vue';
 import HelpSheet from '@/components/HelpSheet.vue';
-import CommandPalette from '@/components/CommandPalette.vue';
+
+/**
+ * Off the first paint: neither is on screen until somebody asks for it, and
+ * each is mounted the first time it is opened and kept after, so closing one
+ * still animates.
+ */
+const NewProjectDrawer = lazyComponent(() => import('@/components/NewProjectDrawer.vue'));
+const CommandPalette = lazyComponent(() => import('@/components/CommandPalette.vue'));
 
 const app = useAppStore();
+const prefsStore = usePrefsStore();
 const metrics = useMetricsStore();
 const inventory = useInventoryStore();
 const ops = useOperationsStore();
 const appearance = useAppearanceStore();
-const theme = useTheme();
 const route = useRoute();
+const router = useRouter();
+const { t } = useI18n();
 
 /**
  * Is this the About window rather than the main one?
@@ -46,142 +52,10 @@ const route = useRoute();
  * resolved. The route is known before the first render.
  */
 const isAboutWindow = computed(() => route.name === 'About');
-const router = useRouter();
-const { t, locale } = useI18n();
 
-/**
- * The shell is down to the gate and nothing else.
- *
- * Leaving the bar and the two rails up around the requirements card was worse
- * than untidy: every control in them acts on a workspace or a daemon that is
- * the very thing missing, so the window showed a start button, a stop button
- * and an empty project list that could only be disabled or lie. One screen with
- * one instruction on it is the honest shape for "this cannot run yet".
- */
-const gated = computed(() => !app.booting && !!app.preflight && !app.preflight.ready);
-
-/**
- * The catalogue, which this app ships none of.
- *
- * Between the requirements and the bootstrap on purpose. Bootstrap writes the
- * compose files and brings the stack up; on a machine with no catalogue there
- * are no services to write, so it would come up with a proxy and nothing behind
- * it — and the first thing the user would see is a dashboard that works and is
- * empty, with no sentence anywhere saying why.
- *
- * `catalogueDone` is a session flag for the same reason `bootstrapDone` is: the
- * screen can be skipped, and reading the workspace again would bounce straight
- * back to it.
- */
-const catalogueDone = ref(false);
-const needsCatalogue = computed(
-  () =>
-    !gated.value &&
-    !app.booting &&
-    !!app.workspace &&
-    app.workspace.catalogueFetched === false &&
-    !catalogueDone.value
-);
-
-/**
- * The handover from `.env` to the instance table.
- *
- * After the catalogue and before the bootstrap, and both halves of that
- * position are load-bearing. It needs the catalogue, because a migration
- * resolves each enabled service to a *package* and a machine with none cannot
- * plan one. It comes before the bootstrap, because bootstrap renders the stack
- * and this decides what the stack is made of.
- *
- * The `.env` branch of the renderer no longer exists, so this is the one screen
- * of the four that a workspace cannot get a working stack past. It can still be
- * left — see the component — and what is on the other side is the app with no
- * services, which is a reverse proxy, a certificate authority and a project
- * runner.
- */
-const migrationDone = ref(false);
-const needsMigration = computed(
-  () =>
-    !gated.value &&
-    !needsCatalogue.value &&
-    !app.booting &&
-    !!app.workspace &&
-    app.workspace.migrationPending === true &&
-    !migrationDone.value
-);
-
-/**
- * Whether the stack still has to be assembled before the app is worth showing.
- *
- * `bootstrapDone` is a session flag rather than a second read of the workspace:
- * the screen can be left by skipping past a failure, and without it that would
- * bounce straight back to the same screen.
- */
-/**
- * Read once on boot, for the one flag the shell needs: whether the
- * introduction has been shown. Module-scoped in the composable, so the settings
- * page reads the same object rather than a second copy.
- */
-const { prefs, load: loadPrefs } = usePreferences();
-
-const bootstrapDone = ref(false);
-const needsBootstrap = computed(
-  () =>
-    !gated.value &&
-    !needsCatalogue.value &&
-    !needsMigration.value &&
-    !app.booting &&
-    !!app.workspace &&
-    !app.workspace.bootstrapped &&
-    !bootstrapDone.value
-);
-
-/**
- * The introduction, after everything that is an obstacle.
- *
- * Last of the five full-window screens and the only one that is not a gate: the
- * other four stop the app being usable, this one arrives once the stack is up
- * and can be left at any point. It is behind them all deliberately — being
- * introduced to a feature you cannot reach yet is worse than not being
- * introduced.
- *
- * `tourSeen` lives in preferences rather than in a session flag, because "once"
- * has to survive a restart or it is not once. `tourDone` is the session half,
- * for the same reason `bootstrapDone` is one: the preference is written
- * asynchronously and the screen should leave the moment somebody dismisses it.
- */
-const tourDone = ref(false);
-const needsTour = computed(
-  () =>
-    !gated.value &&
-    !needsCatalogue.value &&
-    !needsMigration.value &&
-    !needsBootstrap.value &&
-    !app.booting &&
-    !!app.workspace &&
-    // `prefs.value` and not `prefs.value?.tourSeen`: the preferences are read
-    // after the boot, so before they land the optional chain answers
-    // `undefined !== true` — true — and the tour would flash on every launch
-    // for somebody who had already dismissed it.
-    !!prefs.value &&
-    prefs.value.tourSeen !== true &&
-    !tourDone.value
-);
-
-/**
- * Neither full-window screen wants the shell around it.
- *
- * Same reasoning for both: the bar acts on a stack that is not running yet and
- * the rails list projects nobody can open, so every control in them would be
- * disabled or misleading.
- */
-const chromeHidden = computed(
-  () =>
-    gated.value ||
-    needsCatalogue.value ||
-    needsMigration.value ||
-    needsBootstrap.value ||
-    needsTour.value
-);
+/** Which full-window screen is up, if any — see the composable for the order. */
+const gates = useShellGates();
+const { gated, needsCatalogue, needsMigration, needsBootstrap, needsTour, chromeHidden } = gates;
 
 /**
  * Which of the two left drawers is expanded, if either.
@@ -194,276 +68,59 @@ const chromeHidden = computed(
  */
 const expandedDrawer = ref(null);
 
-const rail = computed(() => expandedDrawer.value !== 'nav');
-const railProjects = computed(() => expandedDrawer.value !== 'projects');
-
 /** Expand this drawer, collapsing the other; clicking the open one closes it. */
 function toggleDrawer(which) {
   expandedDrawer.value = expandedDrawer.value === which ? null : which;
 }
-const projectSearch = ref('');
-const stackError = ref(null);
-const commandLoading = ref(false);
+
+/** The one error line the bar and the projects rail both report into. */
+const stackError = provideShellError();
+
+const crash = useCrashNotice();
+const { crashes } = crash;
 
 /**
- * Crash reports this install has not been told about.
- *
- * The application could crash, write a perfectly good report, and never mention
- * it — so "I would like to report this" never started, because nobody knew
- * there was anything to report. Nothing leaves the machine; `PRIVACY.md`
- * promises no telemetry and no crash reporting service, and this keeps that.
- *
- * The marker is written when the person dismisses the line or follows it, not
- * when it is read: marking on read would dismiss a notice nobody looked at,
- * which is the same as not having one.
+ * A newer release, found once at launch and said once. The line leads to
+ * Settings, where the check runs again and Install is — see `useUpdater`.
  */
-const crashes = ref([]);
-
-async function seenCrashes() {
-  crashes.value = [];
-  await api.crashReportsSeen().catch(() => {});
-}
-
-async function openDiagnostics() {
-  await seenCrashes();
-  router.push({ name: 'Settings', query: { tab: 'doctor' } }).catch(() => {});
-}
-
-/**
- * A newer release, found once at launch and said once.
- *
- * The check lived in Settings alone: it ran when that page was opened and
- * nowhere else, so an install whose owner never opened Settings never heard
- * of a release — 0.2.0 had three successors before anyone running it was
- * told, and the first was a security bump. This asks the same endpoint the
- * Settings page asks, once, after the boot, and says the version in a line
- * at the bottom; the line leads to Settings, where the check runs again and
- * Install is. Offline is silent (`checkForUpdate` returns null), an
- * unconfigured build never asks, and the channel preference travels with the
- * check so a stable install is not told about a beta.
- */
-const updateFound = ref(null);
-
-async function noticeUpdate() {
-  if (!(await updatesConfigured())) return;
-  const found = await checkForUpdate({ channel: channelOf(prefs.value) }).catch(() => null);
-  if (found && !disposed) updateFound.value = found.version;
-}
+const updater = useUpdater();
+const { found: updateFound } = updater;
 
 function openUpdates() {
-  updateFound.value = null;
+  updater.dismiss();
   router.push({ name: 'Settings' }).catch(() => {});
 }
 
 const showCloseDialog = ref(false);
 
-// Opened through the opener plugin rather than <a href>: a webview that
-// navigates away from the app has no way back.
-//
-// Two of these are not brand marks and cannot be: Material Design Icons
-// carries no Bluesky glyph and dropped Discord's, so both fall back to a
-// generic one. The Discord row named the brand glyph until the icon set was
-// actually read against this file — it had not existed for two major
-// versions, and a missing glyph renders as nothing at all, which is what that
-// row had been rendering.
-const SOCIAL = [
-  { icon: 'mdi-youtube', title: 'YouTube', url: 'https://www.youtube.com/stackvo' },
-  { icon: 'mdi-mastodon', title: 'Mastodon', url: 'https://fosstodon.org/@stackvo' },
-  { icon: 'mdi-linkedin', title: 'LinkedIn', url: 'https://www.linkedin.com/company/stackvo' },
-  { icon: 'mdi-reddit', title: 'Reddit', url: 'https://reddit.com/r/stackvo' },
-  { icon: 'mdi-cloud', title: 'Bluesky', url: 'https://bsky.app/profile/stackvo' },
-  { icon: 'mdi-twitter', title: 'Twitter/X', url: 'https://twitter.com/stackvo' },
-  { icon: 'mdi-chat', title: 'Discord', url: 'https://discord.gg/stackvo' },
-];
-
-const LANGUAGES = [
-  { value: 'tr', title: 'Türkçe' },
-  { value: 'en', title: 'English' },
-];
-
-const NAV = [
-  { key: 'dashboard', to: '/', icon: 'mdi-view-dashboard-outline', label: 'nav.dashboard' },
-  { key: 'projects', to: '/projects', icon: 'mdi-folder-multiple-outline', label: 'nav.projects' },
-  { key: 'market', to: '/market', icon: 'mdi-storefront-outline', label: 'nav.market' },
-  {
-    key: 'logs',
-    to: '/logs',
-    icon: 'mdi-text-box-multiple-outline',
-    label: 'nav.logs',
-  },
-  { key: 'dumps', to: '/dumps', icon: 'mdi-bug-outline', label: 'nav.dumps' },
-  { key: 'mail', to: '/mail', icon: 'mdi-email-outline', label: 'nav.mail' },
-  { key: 'settings', to: '/settings', icon: 'mdi-cog-outline', label: 'nav.settings' },
-];
-
-const isDark = computed(() => theme.global.current.value.dark);
-
-const filteredProjects = computed(() => {
-  const needle = projectSearch.value?.trim().toLowerCase() ?? '';
-  if (!needle) return inventory.projects;
-  return inventory.projects.filter(
-    (p) => p.name.toLowerCase().includes(needle) || (p.domain || '').toLowerCase().includes(needle)
-  );
+/**
+ * The command palette and its shortcut. Never while a gate is up, for the
+ * reason the bar and both rails are hidden: every command acts on the thing
+ * that is missing.
+ */
+const { paletteOpen, paletteKeys } = useShellShortcuts({
+  blocked: () => chromeHidden.value || isAboutWindow.value,
 });
 
-const containerCount = computed(
-  () => inventory.runningProjects.length + inventory.runningServices.length
+/** Mounted on first open and kept, so the second open is instant. */
+const paletteMounted = ref(false);
+const newProjectMounted = ref(false);
+watch(paletteOpen, (open) => open && (paletteMounted.value = true), { immediate: true });
+watch(
+  () => app.newProjectOpen,
+  (open) => open && (newProjectMounted.value = true),
+  { immediate: true }
 );
 
-// Through the store rather than straight at Vuetify: the toolbar button and the
-// settings page are the same setting, and a toggle that only changed the live
-// theme was forgotten on the next launch.
-function toggleTheme() {
-  appearance.toggleTheme(isDark.value);
-}
-
-/* Which stack-wide action is in flight, so only the pressed button spins
-   while all three stay disabled. */
-const stackActionKey = ref(null);
-
-/**
- * The four stack actions ask before they run.
- *
- * All four, not the slowest one. The instinct was to guard only the rebuild
- * because it takes minutes — but stopping every container takes every site on
- * the machine down *now*, and starting them again is a different act rather
- * than an undo. Guarding the slow one and not the abrupt one would have put the
- * dialog in front of the wrong button.
- *
- * One `pending` rather than a flag per button: what is being confirmed is a
- * function and a sentence, and four booleans would be four ways for two of them
- * to be true at once.
- */
-const pending = ref(null);
-
-function ask(key, message, color, run) {
-  // The dialog's button says the verb it is confirming rather than "OK" — the
-  // same string the toolbar button carries, which is what makes the second
-  // press read as the same act as the first. Worked out here rather than in
-  // the template: a nested ternary in markup is a thing nobody reads twice.
-  pending.value = { key, message, color, run, verb: t(`quickActions.${VERB[key]}`) };
-}
-
-/** Which of the toolbar's own labels each act is confirmed with. */
-const VERB = {
-  start: 'startAll',
-  stop: 'stopAll',
-  restart: 'restart',
-  rebuild: 'rebuildAll',
-};
-
-function runPending() {
-  const act = pending.value;
-  pending.value = null;
-  if (act) stackAction(act.run, act.key);
-}
-
-async function stackAction(fn, key = null) {
-  stackError.value = null;
-  commandLoading.value = true;
-  stackActionKey.value = key;
-  try {
-    await fn();
-  } catch (e) {
-    stackError.value = e;
-  } finally {
-    commandLoading.value = false;
-    stackActionKey.value = null;
-  }
-}
-
-/**
- * Rebuild every project's image.
- *
- * Behind the same confirmation as the three beside it — see [`ask`]. The
- * measurement that put it there is the one that first argued against it: a
- * rebuild is the *slowest* of the four and stopping is the *most abrupt*, and a
- * dialog on only one of them would have been on the wrong one. So all four ask.
- *
- * A project that failed to build is named on screen afterwards. The console has
- * the output either way, but "which of my twenty" is the question that output
- * does not answer without scrolling.
- */
-const rebuiltFailures = ref([]);
-
-async function rebuildAll() {
-  rebuiltFailures.value = [];
-  const result = await api.projectsBuildAll();
-  rebuiltFailures.value = asList(result?.failed);
-}
-
-/** The terminal chosen in Settings, on this project's container. */
-async function openTerminal(project) {
-  stackError.value = null;
-  try {
-    await api.terminalOpenExternal({ kind: 'container', name: project.containerName });
-  } catch (e) {
-    stackError.value = e;
-  }
-}
-
-async function projectAction(name, fn) {
-  stackError.value = null;
-  ops.markBusy(name, true);
-  try {
-    await fn(name);
-  } catch (e) {
-    stackError.value = e;
-    ops.markBusy(name, false);
-  }
-}
+const tray = useTraySubscriptions({
+  onCloseRequested: () => {
+    showCloseDialog.value = true;
+  },
+});
 
 function onFocus() {
   appearance.refreshSystemAccent();
 }
-
-/**
- * The command palette, and where its shortcut lives.
- *
- * ## Window-scoped, not an operating-system shortcut
- *
- * Tauri can register a real global accelerator, and that would be the wrong
- * thing: it takes ⌘K away from every other application on the machine — the
- * editor's jump-to-file, the browser's search bar — for a palette that can only
- * act on the window in front of you anyway. A `keydown` on `window` is
- * available exactly when the app is, which is the whole of what this needs.
- *
- * ## It fires from inside text fields on purpose
- *
- * ⌘K is not a text-editing key and every tool that has a palette opens it from
- * anywhere; a shortcut that stopped working because the cursor was in the
- * project search box would be the one case a user reaches for it hardest.
- *
- * ## Never while a gate is up
- *
- * Same reason the app bar and both rails are hidden: every command acts on a
- * workspace or a daemon that is the thing missing, so the palette would list a
- * screenful of actions that cannot run. `chromeHidden` already answers this
- * question for the rest of the shell.
- */
-const paletteOpen = ref(false);
-
-/**
- * The shortcut, written the way this machine's keyboard has it.
- *
- * A shortcut nobody is told about is not a second way in, which is the whole of
- * what A-2 was about — so it is on a button in the bar, with its keys printed
- * on it. `⌘K` on a Mac and `Ctrl+K` everywhere else: showing the wrong one is
- * worse than showing none, because the reader will try it.
- */
-const paletteKeys = computed(() =>
-  /mac/i.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl+K'
-);
-
-function onKeydown(event) {
-  if (event.key?.toLowerCase() !== 'k') return;
-  if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
-  if (chromeHidden.value || isAboutWindow.value) return;
-  event.preventDefault();
-  paletteOpen.value = !paletteOpen.value;
-}
-
-let enginePoll = null;
 
 /**
  * Everything installed after the boot awaits, and whether this shell still
@@ -483,13 +140,8 @@ let enginePoll = null;
  * red build nobody can reproduce.
  */
 let disposed = false;
-const disposers = [];
 
-/** Hold an unlisten handle — or, if the shell is already gone, spend it now. */
-function keep(off) {
-  if (disposed) off?.();
-  else disposers.push(off);
-}
+const enginePoll = usePolling(() => app.refreshEngine(), 5000, { pauseHidden: true });
 
 onMounted(async () => {
   // Before anything else that paints: the saved theme, colours and type size
@@ -503,158 +155,34 @@ onMounted(async () => {
   // After the boot rather than before it: a crash notice competing with the
   // preflight gate would be two things asking for attention at once, and the
   // gate is the one that stops the app being usable.
-  // `asList` as well as the `catch`, because the two cover different failures
-  // and only one of them was covered. The catch is for a command that
-  // *rejects*; this guards one that **resolves with something that is not a
-  // list**. The snackbar below reads `crashes.length` during render, so a
-  // non-list here is not a wrong notice, it is a shell that throws while
-  // painting and stops rendering at this point.
-  //
-  // Today's Rust returns `Vec<Report>`, which is `[]` and never null, so this
-  // is not a bug being fixed — it is the same guard the other fifteen list
-  // loads in this repository already use, on the one that was written without
-  // it. What it costs is nothing; what it buys is that the contract changing
-  // to a nullable answer cannot take the window's render down with it. The
-  // mocked `api` in `app-shell.spec.js` resolves `null` for every command, and
-  // that alone produced forty unhandled render errors in one run.
-  crashes.value = asList(await api.crashReports().catch(() => []));
-  await loadPrefs().catch(() => {});
+  await crash.load();
+  // The one flag the shell needs from preferences is whether the introduction
+  // has been shown. Read once, through the store every other reader shares.
+  await prefsStore.load();
   // Not awaited: a network round trip has no business holding the shell.
-  noticeUpdate();
+  updater.notice();
 
   metrics.start();
   if (app.hasWorkspace) inventory.loadAll();
 
-  keep(await listenAll(REFRESH_TRIGGERS, () => inventory.loadAll()));
-
-  // Rust prevents the close and hands the decision here when the preference is
-  // "ask"; every other value is applied natively without a round trip.
-  keep(
-    await listenAll(['app:close_requested'], () => {
-      showCloseDialog.value = true;
-    })
-  );
-
-  // A project picked from the tray. Routing is decided here rather than in
-  // Rust: the route table and the guard that waits for a workspace both live
-  // on this side, and a second answer to "can this page open yet" is how the
-  // two come to disagree.
-  /**
-   * Start or stop a project from the tray, without the window coming forward
-   *.
-   *
-   * Handled here rather than in Rust for the same reason routing is: the
-   * commands, the store and the refresh all live on this side, and a second
-   * implementation of "start a project" in the tray handler would sooner or
-   * later disagree with this one about hooks. Hiding a window does not destroy
-   * its webview, so this code is running even when nothing is on screen.
-   *
-   * The notification is the whole feedback channel: there is no pane to show a
-   * spinner in, and an action with no acknowledgement reads as a menu item
-   * that did nothing.
-   */
-  keep(
-    await listenAll(['tray:toggle_project'], async (_event, name) => {
-      if (!name) return;
-      const project = inventory.projects.find((p) => p.name === name);
-      if (!project) return;
-      const stopping = project.running;
-      try {
-        await (stopping ? api.projectStop(name) : api.projectStart(name));
-        await inventory.loadAll();
-        notify(name, t(stopping ? 'tray.stopped' : 'tray.started', { name }));
-      } catch (e) {
-        notify(name, e?.message ?? t('tray.failed', { name }));
-      }
-    })
-  );
-
-  /**
-   * Something broke on a server nobody is looking at.
-   *
-   * The backend does the noticing — a screen's own poll only runs while its
-   * page is open, which is the one case where a notification is not needed.
-   * Here the event only has to become an interruption.
-   *
-   * Unlike the operation notifications, this fires whether or not the window is
-   * in front: a process on somebody's server that has just given up is worth
-   * saying while they are reading a different page of this app, not only while
-   * they are in another application.
-   */
-  keep(
-    await listenAll(['supervisor:alarm'], (_event, alarm) => {
-      if (!alarm) return;
-      notify(
-        t(`supervisors.alarms.${alarm.kind}`, { process: alarm.process }),
-        // The server first, because the process name means nothing without it
-        // — two servers run a `php-fpm` and they are not the same one.
-        [alarm.server, alarm.detail].filter(Boolean).join(' · ')
-      );
-    })
-  );
-
-  /**
-   * A project has passed the budget somebody set for it.
-   *
-   * Whether or not the window is in front, and for the same reason the alarm
-   * above is: the point of a budget is that something is happening while you
-   * are looking somewhere else. The backend fires this once a day per project
-   * — see `usage.rs` — so this does not need to remember anything.
-   */
-  keep(
-    await listenAll(['usage:over-budget'], (_event, payload) => {
-      if (!payload?.project) return;
-      notify(
-        t('usage.overNotice', { name: payload.project }),
-        t('usage.overDetail', {
-          cpu: Math.round(payload.cpuMinutes ?? 0),
-          gb: (payload.gbHours ?? 0).toFixed(1),
-        })
-      );
-    })
-  );
-
-  keep(
-    await listenAll(['tray:open_project', 'tray:navigate'], (event, payload) => {
-      if (!payload) return;
-      if (event === 'tray:open_project') {
-        router.push({ name: 'ProjectDetail', params: { name: payload } });
-      } else {
-        // The payload is the route's own name, so the tray never has to know
-        // what path a page lives at — that is the router's business and it has
-        // moved before.
-        router.push({ name: payload }).catch(() => {});
-      }
-    })
-  );
+  await tray.subscribe();
 
   if (disposed) return;
 
-  enginePoll = setInterval(() => {
-    if (document.visibilityState === 'visible') app.refreshEngine();
-  }, 5000);
+  enginePoll.start();
 
   // The desktop accent can change while the app is open; the moment the window
   // comes back to the front is when a mismatch would be noticed.
   window.addEventListener('focus', onFocus);
 });
 
-// Outside `onMounted`'s awaits: the shortcut is the one thing that must work
-// before the boot finishes, because a slow engine check is exactly when
-// somebody starts pressing keys.
-window.addEventListener('keydown', onKeydown);
-
 onUnmounted(() => {
   // First, so anything still in flight above installs nothing further.
   disposed = true;
 
   window.removeEventListener('focus', onFocus);
-  window.removeEventListener('keydown', onKeydown);
   metrics.stop();
   ops.unbind();
-  for (const off of disposers.splice(0)) off?.();
-  if (enginePoll) clearInterval(enginePoll);
-  enginePoll = null;
 });
 </script>
 
@@ -669,609 +197,32 @@ onUnmounted(() => {
   </v-app>
 
   <v-app v-else>
-    <!-- App bar ---------------------------------------------------------- -->
-    <v-app-bar v-if="!chromeHidden" color="primary" elevation="3">
-      <v-toolbar-title class="text-h4 app-title">
-        <span class="font-weight-bold">Stack</span><span class="font-weight-light">Vo</span>
-      </v-toolbar-title>
+    <AppBar v-if="!chromeHidden" :palette-keys="paletteKeys" @palette="paletteOpen = true" />
 
-      <v-defaults-provider :defaults="{ VBtn: { variant: 'text', density: 'comfortable' } }">
-        <!-- Stack-wide actions, next to the identity they act on behalf of:
-             these operate on everything, so they live in the global bar rather
-             than the navigation drawer. -->
-        <v-divider vertical class="mx-4 my-3"></v-divider>
-        <!-- `title` was the browser's own tooltip: a different shape, a
-             different delay and a different place from every other hint in
-             this application, and on a disabled button it does not appear at
-             all — which is exactly when "why can I not press this" is asked.
-             `aria-label` keeps the accessible name that `title` was quietly
-             providing.
-
-             `icon` as a bare flag with the glyph in the slot. Vuetify reads
-             `icon="mdi-…"` only while the default slot is empty, and a tooltip
-             *is* slot content — the prop form renders a blank button and
-             nothing complains. `button-icons.spec.js` holds that rule. -->
-        <v-btn
-          icon
-          variant="elevated"
-          elevation="0"
-          color="success"
-          class="mr-2"
-          :aria-label="t('quickActions.startAll')"
-          :disabled="commandLoading || !app.engineUp"
-          :loading="stackActionKey === 'start'"
-          @click="
-            ask('start', t('quickActions.confirmStart'), 'success', () => api.containersStartAll())
-          "
-        >
-          <v-icon>mdi-play-circle-outline</v-icon>
-          <v-tooltip activator="parent" location="bottom">
-            {{ t('quickActions.startAll') }}
-          </v-tooltip>
-        </v-btn>
-        <v-btn
-          icon
-          variant="elevated"
-          elevation="0"
-          color="error"
-          class="mr-2"
-          :aria-label="t('quickActions.stopAll')"
-          :disabled="commandLoading || !app.engineUp"
-          :loading="stackActionKey === 'stop'"
-          @click="
-            ask('stop', t('quickActions.confirmStop'), 'error', () => api.containersStopAll())
-          "
-        >
-          <v-icon>mdi-stop-circle-outline</v-icon>
-          <v-tooltip activator="parent" location="bottom">
-            {{ t('quickActions.stopAll') }}
-          </v-tooltip>
-        </v-btn>
-        <v-btn
-          icon
-          variant="elevated"
-          elevation="0"
-          color="warning"
-          :aria-label="t('quickActions.restart')"
-          :disabled="commandLoading || !app.engineUp"
-          :loading="stackActionKey === 'restart'"
-          @click="
-            ask('restart', t('quickActions.confirmRestart'), 'warning', () =>
-              api.containersRestartAll()
-            )
-          "
-        >
-          <v-icon>mdi-restart</v-icon>
-          <v-tooltip activator="parent" location="bottom">
-            {{ t('quickActions.restart') }}
-          </v-tooltip>
-        </v-btn>
-        <!-- The fourth stack action, and the one that changes an image rather
-             than a container. Last of the four because it is the slowest and
-             the least reversible-looking: restart takes seconds, this takes as
-             long as the builds do. The result names any project that failed
-             rather than counting them — the console has the output, this has
-             the list. -->
-        <v-btn
-          icon
-          variant="elevated"
-          elevation="0"
-          color="info"
-          class="ml-2"
-          :aria-label="t('quickActions.rebuildAll')"
-          :disabled="commandLoading || !app.engineUp"
-          :loading="stackActionKey === 'rebuild'"
-          data-test="rebuild-all"
-          @click="ask('rebuild', t('quickActions.confirmRebuild'), 'info', rebuildAll)"
-        >
-          <v-icon>mdi-hammer-wrench</v-icon>
-          <v-tooltip activator="parent" location="bottom">
-            {{ t('quickActions.rebuildAll') }}
-          </v-tooltip>
-        </v-btn>
-
-        <v-spacer />
-
-        <!-- Labelled with its own keys rather than an icon alone: a magnifier
-             in a toolbar is read as "search this page", which is not what this
-             does. -->
-        <!-- The one button in the bar that is not round, and it has to line up
-             with the ones that are. Vuetify gives an icon button
-             `--v-btn-height + 4px` at comfortable density and a text button
-             plain `--v-btn-height`, so this sat four pixels shorter than its
-             neighbours and read as slightly sunken. -->
-        <!-- The keys are the visible text, so they are in the name as well:
-             a widget whose visible text is not part of its accessible name
-             fails WCAG 2.5.3 (axe `label-content-name-mismatch`, serious,
-             on by default since axe-core 4.14) — somebody who speaks "click
-             ⌘K" at the thing they can see would be ignored. -->
-        <v-btn
-          variant="tonal"
-          elevation="0"
-          class="mr-2 bar-pill"
-          prepend-icon="mdi-console-line"
-          :aria-label="`${t('palette.title')} ${paletteKeys}`"
-          @click="paletteOpen = true"
-        >
-          {{ paletteKeys }}
-          <v-tooltip activator="parent" location="bottom">{{ t('palette.title') }}</v-tooltip>
-        </v-btn>
-        <v-btn
-          icon
-          variant="tonal"
-          elevation="0"
-          class="mr-2"
-          :aria-label="t('app.documentation')"
-          @click="openUrl('https://stackvo.github.io/stackvo')"
-        >
-          <v-icon>mdi-book-open-variant</v-icon>
-          <v-tooltip activator="parent" location="bottom">{{ t('app.documentation') }}</v-tooltip>
-        </v-btn>
-        <v-btn
-          icon
-          variant="tonal"
-          elevation="0"
-          class="mr-2"
-          aria-label="GitHub"
-          @click="openUrl('https://github.com/stackvo/stackvo')"
-        >
-          <v-icon>mdi-github</v-icon>
-          <v-tooltip activator="parent" location="bottom">GitHub</v-tooltip>
-        </v-btn>
-        <v-btn
-          icon
-          variant="tonal"
-          elevation="0"
-          class="mr-2"
-          :aria-label="t('app.buyMeCoffee')"
-          @click="openUrl('https://buymeacoffee.com/fahrettinaksoy')"
-        >
-          <v-icon>mdi-coffee</v-icon>
-          <v-tooltip activator="parent" location="bottom">{{ t('app.buyMeCoffee') }}</v-tooltip>
-        </v-btn>
-
-        <v-menu>
-          <template #activator="{ props }">
-            <v-btn
-              icon
-              variant="tonal"
-              elevation="0"
-              v-bind="props"
-              :aria-label="t('app.socialMedia')"
-            >
-              <v-icon>mdi-share-variant</v-icon>
-              <v-tooltip activator="parent" location="bottom">{{ t('app.socialMedia') }}</v-tooltip>
-            </v-btn>
-          </template>
-          <v-list class="px-2 py-2">
-            <v-list-item v-for="s in SOCIAL" :key="s.title" @click="openUrl(s.url)">
-              <template #prepend
-                ><v-icon>{{ s.icon }}</v-icon></template
-              >
-              <v-list-item-title>{{ s.title }}</v-list-item-title>
-            </v-list-item>
-          </v-list>
-        </v-menu>
-
-        <v-divider vertical class="mx-4 my-3"></v-divider>
-
-        <v-menu location="bottom end">
-          <template #activator="{ props }">
-            <v-btn
-              icon
-              variant="tonal"
-              elevation="0"
-              class="mr-2"
-              v-bind="props"
-              :aria-label="t('app.language')"
-            >
-              <v-icon>mdi-translate</v-icon>
-              <v-tooltip activator="parent" location="bottom">{{ t('app.language') }}</v-tooltip>
-            </v-btn>
-          </template>
-          <v-list density="compact" class="px-2 py-2">
-            <v-list-item
-              v-for="lang in LANGUAGES"
-              :key="lang.value"
-              :active="locale === lang.value"
-              @click="setLocale(lang.value)"
-            >
-              <v-list-item-title>{{ lang.title }}</v-list-item-title>
-            </v-list-item>
-          </v-list>
-        </v-menu>
-
-        <v-btn
-          icon
-          variant="tonal"
-          elevation="0"
-          class="mr-5"
-          :aria-label="t('app.toggleTheme')"
-          @click="toggleTheme"
-        >
-          <v-icon>{{ isDark ? 'mdi-weather-sunny' : 'mdi-weather-night' }}</v-icon>
-          <v-tooltip activator="parent" location="bottom">{{ t('app.toggleTheme') }}</v-tooltip>
-        </v-btn>
-      </v-defaults-provider>
-    </v-app-bar>
-
-    <!-- Primary navigation ----------------------------------------------- -->
-    <!-- Named, because there are three `<nav>` elements in this window and a
-         landmark list of "navigation, navigation, navigation" is a list nobody
-         can use. axe rates it moderate (`landmark-unique`) and it was on every
-         page. -->
-    <!-- `start`, not `left`: the position is the reading side, and in a
-         mirrored window that is the right-hand edge. `left` is where this sat
-         and it pinned the navigation to the wrong side of an RTL layout while
-         everything inside it mirrored. -->
-    <v-navigation-drawer
+    <AppNavDrawer
       v-if="!chromeHidden"
-      location="start"
-      permanent
-      :rail="rail"
-      rail-width="64"
-      width="180"
-      class="nav-drawer border-0 elevation-6"
-      :aria-label="t('a11y.primaryNav')"
-      @click="toggleDrawer('nav')"
-    >
-      <!-- The name, while the drawer is a rail.
-           Vuetify hides a list item's title at rail width, so collapsed these
-           were seven unlabelled glyphs and the only way to learn one was to
-           press it and see where you landed. Expanded the title is on the row,
-           so the tooltip would be the same word twice. -->
-      <v-list nav class="nav-list mt-2">
-        <v-list-item
-          v-for="item in NAV"
-          :key="item.key"
-          rounded="lg"
-          color="primary"
-          :prepend-icon="item.icon"
-          :title="t(item.label)"
-          :active="route.path === item.to"
-          @click.stop="router.push(item.to)"
-        >
-          <v-tooltip v-if="rail" activator="parent" location="end">
-            {{ t(item.label) }}
-          </v-tooltip>
-        </v-list-item>
-      </v-list>
+      :rail="expandedDrawer !== 'nav'"
+      @toggle="toggleDrawer('nav')"
+    />
 
-      <!-- Everything below the destinations lives in the drawer's append slot,
-           so it sits on the floor of the drawer rather than trailing whatever
-           the list above happens to end at. The append region is also outside
-           the scroll area, which is what these are: fixed chrome, not content.
-
-           This is what the `<v-spacer />` that used to be here was reaching for
-           and never achieved — `.nav-drawer` has no rule making the content a
-           flex column, so there was nothing for it to grow in. -->
-      <template #append>
-        <!-- The engine row is the one the web UI could not show honestly: a
-             container-hosted dashboard needs Docker up to render at all. -->
-        <template v-if="!rail">
-          <div class="status-panel mx-3 mb-2">
-            <div class="status-row">
-              <span class="status-dot" :class="app.engineUp ? 'is-up' : 'is-down'" />
-              <span class="status-key">{{ t('system.docker') }}</span>
-              <span class="status-val" :class="app.engineUp ? 'text-success' : 'text-error'">
-                {{ app.engineUp ? t('system.running') : t('system.stopped') }}
-              </span>
-            </div>
-            <div class="status-divider" />
-            <div class="status-row">
-              <v-icon size="15" class="status-ic">mdi-cube-outline</v-icon>
-              <span class="status-key">{{ t('system.containers') }}</span>
-              <span class="status-val">{{ containerCount }}</span>
-            </div>
-          </div>
-        </template>
-
-        <div v-else class="rail-status">
-          <v-tooltip
-            :text="`${t('system.docker')} · ${app.engineUp ? t('system.running') : t('system.stopped')}`"
-            location="end"
-          >
-            <template #activator="{ props }">
-              <div v-bind="props" class="rail-stat">
-                <v-icon size="20" :color="app.engineUp ? 'success' : 'error'">mdi-docker</v-icon>
-                <span class="rail-stat-dot" :class="app.engineUp ? 'is-up' : 'is-down'" />
-              </div>
-            </template>
-          </v-tooltip>
-
-          <v-tooltip :text="`${t('system.containers')}: ${containerCount}`" location="end">
-            <template #activator="{ props }">
-              <div v-bind="props" class="rail-stat">
-                <v-badge :content="containerCount" color="info" offset-x="-2" offset-y="-2">
-                  <v-icon size="20" class="text-medium-emphasis">mdi-cube-outline</v-icon>
-                </v-badge>
-              </div>
-            </template>
-          </v-tooltip>
-        </div>
-
-        <v-divider />
-        <v-list nav>
-          <v-list-item
-            rounded="lg"
-            :prepend-icon="rail ? 'mdi-chevron-right' : 'mdi-chevron-left'"
-            :title="rail ? t('nav.expand') : t('nav.collapse')"
-            @click.stop="toggleDrawer('nav')"
-          >
-            <!-- The one whose label matters most while it is hidden: a chevron
-                 on the floor of a collapsed rail is the control that undoes the
-                 collapse, and nothing said so. -->
-            <v-tooltip v-if="rail" activator="parent" location="end">
-              {{ t('nav.expand') }}
-            </v-tooltip>
-          </v-list-item>
-        </v-list>
-      </template>
-    </v-navigation-drawer>
-
-    <!-- Projects rail ----------------------------------------------------- -->
-    <v-navigation-drawer
+    <AppProjectsDrawer
       v-if="!chromeHidden"
-      location="start"
-      permanent
-      :rail="railProjects"
-      rail-width="66"
-      width="330"
-      class="elevation-6 border-0"
-      :aria-label="t('projects.title')"
-      @click="toggleDrawer('projects')"
-    >
-      <div v-if="!railProjects" class="px-3 pt-3 pb-2" @click.stop>
-        <div class="d-flex align-center mb-3">
-          <v-icon size="20" class="mr-2">mdi-folder-multiple</v-icon>
-          <span class="text-subtitle-2 font-weight-bold">{{ t('projects.title') }}</span>
-          <v-spacer />
-          <v-chip size="x-small" variant="tonal" color="success" label>
-            {{ inventory.runningProjects.length }} / {{ inventory.projects.length }}
-          </v-chip>
-        </div>
-        <v-text-field
-          v-model="projectSearch"
-          flat
-          variant="plain"
-          rounded="0"
-          hide-details
-          single-line
-          clearable
-          :placeholder="t('projects.searchPlaceholder')"
-          prepend-inner-icon="mdi-magnify"
-        />
-      </div>
-
-      <div v-else class="d-flex justify-center pt-3 pb-2">
-        <v-icon>mdi-folder-multiple</v-icon>
-      </div>
-
-      <v-divider />
-
-      <v-list nav class="projects-scroll">
-        <div
-          v-if="inventory.loadingProjects && !inventory.projects.length"
-          class="text-center text-medium-emphasis"
-          :class="railProjects ? 'py-6' : 'pa-6'"
-        >
-          <v-progress-circular indeterminate size="22" />
-        </div>
-
-        <!-- Rail mode gets the icon and nothing else.
-             Vuetify hides a `v-list-item-title` when the drawer is a rail, and
-             this is plain markup inside the list rather than a list item — so
-             the sentence stayed, wrapped to three lines inside 66px minus 48px
-             of padding, and read as a rendering fault. The tooltip carries the
-             words instead; they are one hover or one expand away. -->
-        <div
-          v-else-if="!filteredProjects.length"
-          class="text-center text-medium-emphasis"
-          :class="railProjects ? 'py-6' : 'pa-6'"
-        >
-          <v-icon size="30" :class="railProjects ? '' : 'mb-1'">mdi-folder-off-outline</v-icon>
-          <div v-if="!railProjects" class="text-caption">{{ t('projects.empty') }}</div>
-          <v-tooltip v-else activator="parent" location="right">
-            {{ t('projects.empty') }}
-          </v-tooltip>
-        </div>
-
-        <!-- No `rounded="0"` here. That marks a surface running to an edge,
-             where a radius cuts a notch and shows the background through it —
-             but `v-list nav` insets its items by 8px on both sides, so these
-             rows reach no edge and follow the corner setting like everything
-             else. -->
-        <v-list-item
-          v-for="project in filteredProjects"
-          :key="project.name"
-          :active="route.path === `/projects/${project.name}`"
-          @click.stop="router.push(`/projects/${project.name}`)"
-        >
-          <template #prepend>
-            <!-- The runtime it actually is. This was
-                 `runtime === 'node' ? node : php`, written when there were two
-                 runtimes, so every Go, Python, Ruby, Rust, Bun and Deno project
-                 in the rail wore a PHP elephant — the same wrong answer the
-                 projects table gave, arrived at independently. Both read one
-                 list now. -->
-            <v-icon
-              size="32"
-              :color="project.running ? 'success' : ''"
-              :class="{ 'project-icon--stopped': !project.running }"
-              >{{ runtimeLook(project.runtime).icon }}</v-icon
-            >
-          </template>
-
-          <v-list-item-title class="text-body-2 font-weight-medium">
-            {{ project.domain || project.name }}
-          </v-list-item-title>
-
-          <!-- Collapsed, the row is one glyph and the domain is hidden with the
-               title — so the rail became a column of identical marks with no
-               way to tell one project from the next. The runtime is in here
-               too, because that is the other thing the glyph was trying to say
-               and the one it says least clearly. -->
-          <v-tooltip v-if="railProjects" activator="parent" location="end">
-            {{ project.domain || project.name }}
-            <span class="text-medium-emphasis"> · {{ runtimeLook(project.runtime).label }} </span>
-          </v-tooltip>
-
-          <template #append>
-            <!-- A broken manifest is visible right here rather than only in
-                 the list view; the render drops such projects silently. -->
-            <v-icon v-if="!project.manifestValid" size="16" color="error" class="mr-1">
-              mdi-file-alert-outline
-            </v-icon>
-
-            <v-menu>
-              <template #activator="{ props }">
-                <v-btn
-                  icon="mdi-dots-vertical"
-                  variant="text"
-                  size="small"
-                  :aria-label="t('a11y.moreActions')"
-                  v-bind="props"
-                  @click.stop
-                />
-              </template>
-              <v-list min-width="240">
-                <v-list-item
-                  prepend-icon="mdi-open-in-app"
-                  :title="t('projects.openDetail')"
-                  @click.stop="router.push(`/projects/${project.name}`)"
-                />
-                <v-divider class="my-1" />
-                <v-list-item
-                  v-if="!project.built"
-                  prepend-icon="mdi-hammer-wrench"
-                  :title="t('actions.build')"
-                  base-color="info"
-                  :disabled="ops.isBusy(project.name) || !app.engineUp"
-                  @click.stop="projectAction(project.name, (n) => api.projectBuild(n))"
-                />
-                <v-list-item
-                  v-else-if="project.running"
-                  prepend-icon="mdi-stop"
-                  :title="t('actions.stop')"
-                  base-color="error"
-                  :disabled="ops.isBusy(project.name)"
-                  @click.stop="projectAction(project.name, api.projectStop)"
-                />
-                <v-list-item
-                  v-else
-                  prepend-icon="mdi-play"
-                  :title="t('actions.start')"
-                  base-color="success"
-                  :disabled="ops.isBusy(project.name)"
-                  @click.stop="projectAction(project.name, api.projectStart)"
-                />
-                <v-list-item
-                  v-if="project.running"
-                  prepend-icon="mdi-restart"
-                  :title="t('actions.restart')"
-                  base-color="warning"
-                  :disabled="ops.isBusy(project.name)"
-                  @click.stop="projectAction(project.name, api.projectRestart)"
-                />
-                <v-list-item
-                  v-if="project.running"
-                  prepend-icon="mdi-console"
-                  :title="t('detail.externalTerminal')"
-                  @click.stop="openTerminal(project)"
-                />
-                <!-- Only offered when the domain resolves: opening a browser at
-                     a host with no /etc/hosts entry just shows an error page. -->
-                <v-list-item
-                  v-if="project.domain && project.running && project.domainConfigured"
-                  prepend-icon="mdi-open-in-new"
-                  :title="t('projects.openSite')"
-                  base-color="primary"
-                  @click.stop="api.openInBrowser(`https://${project.domain}`)"
-                />
-              </v-list>
-            </v-menu>
-          </template>
-        </v-list-item>
-      </v-list>
-
-      <template #append>
-        <v-divider />
-        <v-list nav>
-          <!-- These two were given `undefined` titles at rail width rather
-               than left to Vuetify's hiding, so collapsed they carried no text
-               at all — not even for a screen reader. The tooltip is the name
-               back, and `aria-label` is the half a tooltip cannot do. -->
-          <v-list-item
-            rounded="lg"
-            prepend-icon="mdi-plus"
-            :title="railProjects ? undefined : t('newProject.title')"
-            :aria-label="railProjects ? t('newProject.title') : undefined"
-            :disabled="!app.hasWorkspace"
-            @click.stop="app.newProjectOpen = true"
-          >
-            <v-tooltip v-if="railProjects" activator="parent" location="end">
-              {{ t('newProject.title') }}
-            </v-tooltip>
-          </v-list-item>
-          <v-list-item
-            rounded="lg"
-            :prepend-icon="railProjects ? 'mdi-chevron-right' : 'mdi-chevron-left'"
-            :title="railProjects ? undefined : t('nav.collapse')"
-            :aria-label="railProjects ? t('nav.expand') : undefined"
-            @click.stop="toggleDrawer('projects')"
-          >
-            <v-tooltip v-if="railProjects" activator="parent" location="end">
-              {{ t('nav.expand') }}
-            </v-tooltip>
-          </v-list-item>
-        </v-list>
-      </template>
-    </v-navigation-drawer>
+      :rail="expandedDrawer !== 'projects'"
+      @toggle="toggleDrawer('projects')"
+    />
 
     <!-- Content ----------------------------------------------------------- -->
     <v-main>
-      <div v-if="app.booting" class="d-flex justify-center py-16">
-        <v-progress-circular indeterminate color="primary" />
-      </div>
-
-      <!-- Every prerequisite, not just the desktop-only one.
-           The web UI ran inside the checkout it managed and beside the daemon
-           it drove, so it could assume both; a desktop app can assume neither,
-           nor a compose plugin new enough for profiles, nor the network its own
-           generator declares external. -->
-      <RequirementsGate v-else-if="gated" />
-
-      <!-- Passing the checks is not the same as being set up. On the first
-           launch the compose files have never been written and nothing is
-           running, so the dashboard would open behind a proxy that is not
-           there. This does that once, in front of the person waiting. -->
-      <!-- Nothing is embedded, so a machine that has never fetched
-           has no catalogue rather than an empty one — and "no internet" and
-           "no catalogue here yet" get different sentences, because only the
-           second one has an offline bundle as its answer. Skippable: without
-           services this is still a proxy, a CA and a project runner. -->
-      <CatalogueGate
-        v-else-if="needsCatalogue"
-        @done="catalogueDone = true"
-        @skip="catalogueDone = true"
-      />
-
-      <!-- The `.env` branch of the renderer is gone, so a workspace
-           that still keeps its services there cannot build a stack at all —
-           this is a wall where the catalogue screen is a door. Leaving it
-           opens the app with no services, which is still a proxy, a CA and a
-           project runner; what it does not do is bring the old stack back. -->
-      <MigrationGate
-        v-else-if="needsMigration"
-        @done="migrationDone = true"
-        @skip="migrationDone = true"
-      />
-
-      <BootstrapGate v-else-if="needsBootstrap" @done="bootstrapDone = true" />
-
-      <WelcomeTour v-else-if="needsTour" @done="tourDone = true" />
-
-      <router-view v-else />
+      <AppGates
+        :gated="gated"
+        :needs-catalogue="needsCatalogue"
+        :needs-migration="needsMigration"
+        :needs-bootstrap="needsBootstrap"
+        :needs-tour="needsTour"
+        @finish="gates.finish"
+      >
+        <router-view />
+      </AppGates>
     </v-main>
 
     <!-- The app crashed last time and nothing used to say so.
@@ -1285,10 +236,16 @@ onUnmounted(() => {
       location="bottom"
       timeout="-1"
     >
-      <v-alert type="warning" variant="tonal" density="compact" closable @click:close="seenCrashes">
+      <v-alert
+        type="warning"
+        variant="tonal"
+        density="compact"
+        closable
+        @click:close="crash.dismiss"
+      >
         <div class="text-body-2">{{ t('crash.notice', { count: crashes.length }) }}</div>
         <template #append>
-          <v-btn size="small" variant="tonal" @click="openDiagnostics">
+          <v-btn size="small" variant="tonal" @click="crash.open">
             {{ t('crash.open') }}
           </v-btn>
         </template>
@@ -1297,14 +254,14 @@ onUnmounted(() => {
 
     <!-- A release this install has not got, said once per launch. The
          Settings page already finds it; this is for the person who does not
-         open Settings — see `noticeUpdate`. -->
+         open Settings — see `useUpdater`. -->
     <v-snackbar :model-value="!!updateFound" color="transparent" location="bottom" timeout="-1">
       <v-alert
         type="info"
         variant="tonal"
         density="compact"
         closable
-        @click:close="updateFound = null"
+        @click:close="updater.dismiss"
       >
         <div class="text-body-2">{{ t('update.notice', { version: updateFound }) }}</div>
         <template #append>
@@ -1314,39 +271,6 @@ onUnmounted(() => {
     </v-snackbar>
 
     <!-- Global overlays --------------------------------------------------- -->
-    <!-- One dialog for all four stack actions. The sentence it shows is the
-         caller's, because "are you sure?" is a question nobody can answer —
-         it does not say what about. -->
-    <ConfirmDialog
-      :model-value="!!pending"
-      :title="t('quickActions.confirmTitle')"
-      :message="pending?.message ?? ''"
-      :confirm-text="pending?.verb ?? ''"
-      :color="pending?.color ?? 'primary'"
-      @update:model-value="(v) => v || (pending = null)"
-      @confirm="runPending"
-    />
-
-    <!-- Named rather than counted, and on screen rather than only in the
-         console: "two failed" sends somebody to look at twenty projects. -->
-    <v-snackbar
-      :model-value="rebuiltFailures.length > 0"
-      color="transparent"
-      location="bottom"
-      timeout="12000"
-      @update:model-value="(v) => v || (rebuiltFailures = [])"
-    >
-      <v-alert
-        type="warning"
-        variant="elevated"
-        closable
-        data-test="rebuild-failed"
-        @click:close="rebuiltFailures = []"
-      >
-        {{ t('quickActions.rebuildFailed', { names: rebuiltFailures.join(', ') }) }}
-      </v-alert>
-    </v-snackbar>
-
     <v-snackbar :model-value="!!stackError" color="transparent" location="bottom" timeout="8000">
       <ErrorAlert :error="stackError" type="error" closable @close="stackError = null" />
     </v-snackbar>
@@ -1364,126 +288,12 @@ onUnmounted(() => {
          into a shared ref and this is what reads it. -->
     <HelpSheet />
 
-    <CommandPalette v-model="paletteOpen" />
+    <CommandPalette v-if="paletteMounted" v-model="paletteOpen" />
 
-    <NewProjectDrawer v-model="app.newProjectOpen" @created="inventory.loadProjects()" />
+    <NewProjectDrawer
+      v-if="newProjectMounted"
+      v-model="app.newProjectOpen"
+      @created="inventory.loadProjects()"
+    />
   </v-app>
 </template>
-
-<style scoped>
-/* Matches the icon buttons beside it. Derived from the same variable rather
-   than typed as a pixel count, so a density change moves all of them together
-   instead of moving the round ones and leaving this one behind. */
-.bar-pill {
-  height: calc(var(--v-btn-height) + 4px);
-}
-
-.nav-list {
-  padding-top: 2px;
-}
-
-/* `v-toolbar-title` grows by default, which would push everything after it to
-   the far side. The stack actions belong beside the logo, so the title keeps
-   its natural width and an explicit spacer splits the bar instead. */
-.app-title {
-  flex: 0 0 auto;
-}
-
-.status-panel {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: var(--app-radius);
-  padding: 8px 10px;
-}
-
-.status-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 0.75rem;
-}
-
-.status-key {
-  opacity: 0.7;
-}
-
-.status-val {
-  margin-inline-start: auto;
-  font-weight: 600;
-}
-
-.status-divider {
-  height: 1px;
-  margin: 6px 0;
-  background: rgba(var(--v-border-color), var(--v-border-opacity));
-}
-
-.status-dot,
-.rail-stat-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.status-dot.is-up,
-.rail-stat-dot.is-up {
-  background: rgb(var(--v-theme-success));
-}
-
-.status-dot.is-down,
-.rail-stat-dot.is-down {
-  background: rgb(var(--v-theme-error));
-}
-
-.status-ic {
-  opacity: 0.6;
-}
-
-.rail-status {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 0;
-}
-
-.rail-stat {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.rail-stat-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-}
-
-.projects-scroll {
-  flex: 1 1 auto;
-  overflow-y: auto;
-}
-
-/* A stopped project stays legible but recedes, so running ones read first. */
-.project-icon--stopped {
-  opacity: 0.45;
-}
-
-/* A railed drawer shows only the icon, but the list item's grid keeps all
-   three columns — and `content` is `1fr`, so the invisible title still claims
-   the width and pins the icon to the left edge. Collapse the grid to the one
-   visible column and center it. The append slot (row menus, spinners) is
-   hidden outright: clipped halves of buttons are not chrome, they are noise.
-   Overlay menus are teleported to the body and unaffected. */
-.v-navigation-drawer--rail :deep(.v-list-item) {
-  grid-template-columns: min-content;
-  justify-content: center;
-}
-
-.v-navigation-drawer--rail :deep(.v-list-item .v-list-item__spacer),
-.v-navigation-drawer--rail :deep(.v-list-item .v-list-item__content),
-.v-navigation-drawer--rail :deep(.v-list-item .v-list-item__append) {
-  display: none;
-}
-</style>

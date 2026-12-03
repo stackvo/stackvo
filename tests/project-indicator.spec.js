@@ -18,12 +18,9 @@ import * as directives from 'vuetify/directives';
 
 globalThis.visualViewport = undefined;
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy({}, { get: () => () => Promise.resolve(null) }),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies({}, { fallback: null })
+);
 
 const { i18n } = await import('@/i18n');
 const IndicatorPane = (await import('@/components/project/IndicatorPane.vue')).default;

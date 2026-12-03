@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The card that says what Docker cost today.
@@ -19,33 +17,16 @@ globalThis.visualViewport = undefined;
 
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          const reply = replies[name];
-          if (typeof reply === 'function') return Promise.resolve(reply(...args));
-          return Promise.resolve(reply ?? null);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { fallback: null })
+);
 
-const { i18n } = await import('@/i18n');
 const UsageToday = (await import('@/components/UsageToday.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const mountCard = async () => {
   const wrapper = mount(
     { components: { UsageToday }, template: '<v-app><UsageToday /></v-app>' },
-    { global: { plugins: [vuetify, i18n] } }
+    { global: globalOptions({ pinia: true }) }
   );
   await flushPromises();
   return wrapper;

@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useLocalOverride } from '@/composables/useLocalOverride';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -34,15 +34,19 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const state = ref(null);
-const text = ref('');
-const dirty = ref(false);
-const saving = ref(false);
-const loading = ref(false);
-const error = ref(null);
-
-const applied = computed(() => asList(state.value?.applied));
-const refused = computed(() => asList(state.value?.refused));
+const {
+  state,
+  text,
+  dirty,
+  error,
+  loading,
+  saving,
+  applied,
+  refused,
+  load,
+  save: write,
+  clear: wipe,
+} = useLocalOverride(toRef(props, 'name'));
 
 /** A starting point, so the empty state is not a blank box with no clue in it. */
 const EXAMPLE = `{
@@ -50,44 +54,12 @@ const EXAMPLE = `{
 }
 `;
 
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    state.value = await api.projectLocalRead(props.name);
-    text.value = state.value.text;
-    dirty.value = false;
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
 async function save() {
-  saving.value = true;
-  error.value = null;
-  try {
-    state.value = await api.projectLocalWrite(props.name, text.value);
-    text.value = state.value.text;
-    dirty.value = false;
-    emit('changed');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    saving.value = false;
-  }
+  if (await write()) emit('changed');
 }
 
-/**
- * Removing the file is saving nothing, which is the same command.
- *
- * A separate `delete` would be a second way to reach one state, and the two
- * would eventually disagree about what happens to the editor afterwards.
- */
 async function clear() {
-  text.value = '';
-  await save();
+  if (await wipe()) emit('changed');
 }
 
 const emit = defineEmits(['changed']);

@@ -300,6 +300,47 @@ impl Template {
     /// by an operation console is a hang, not a question.
     pub fn installer(self) -> Installer {
         match self {
+            Template::Laravel
+            | Template::Symfony
+            | Template::Cakephp
+            | Template::Yii
+            | Template::Codeigniter
+            | Template::Laminas
+            | Template::Drupal
+            | Template::Prestashop
+            | Template::Statamic
+            | Template::Slim
+            | Template::Typo3 => self.composer_installer(),
+            Template::Wordpress => {
+                Installer::Container("wordpress:cli", &["wp", "core", "download"])
+            }
+            Template::Nuxt
+            | Template::Vue
+            | Template::React
+            | Template::Svelte
+            | Template::Nest
+            | Template::Tina
+            | Template::Angular
+            | Template::Adonisjs
+            | Template::Astro
+            | Template::Nextjs => self.node_installer(),
+            Template::Django
+            | Template::Rails
+            | Template::Goravel
+            | Template::Masonite
+            | Template::Loco => self.lang_installer(),
+            Template::Gin
+            | Template::Echo
+            | Template::Flask
+            | Template::Fastapi
+            | Template::Sinatra
+            | Template::Rocket => self.written_installer(),
+        }
+    }
+
+    /// The PHP frameworks a `composer create-project` installs.
+    fn composer_installer(self) -> Installer {
+        match self {
             Template::Laravel => Installer::Container(
                 "composer:2",
                 &[
@@ -317,74 +358,6 @@ impl Template {
                     "--prefer-dist",
                     "--no-interaction",
                     "symfony/skeleton",
-                    ".",
-                ],
-            ),
-            Template::Wordpress => Installer::Container("wordpress:cli", &["wp", "core", "download"]),
-
-            // The JavaScript installers. `--no-install` is not a shortcut: a
-            // node project's Dockerfile runs `npm install` for the container's
-            // own platform, and a host `node_modules` copied into the image is
-            // how an arm64 binary ends up in an amd64 container — the very
-            // thing NODE_DOCKERIGNORE exists to prevent.
-            Template::Nuxt => Installer::Container(
-                NODE_IMAGE,
-                // `--template` and `--force` are both required: without the
-                // first it refuses on a non-interactive terminal, without the
-                // second it refuses because the mount point already exists.
-                &[
-                    "npx",
-                    "nuxi@latest",
-                    "init",
-                    ".",
-                    "--template",
-                    "minimal",
-                    "--packageManager",
-                    "npm",
-                    "--gitInit",
-                    "false",
-                    "--no-install",
-                    "--force",
-                ],
-            ),
-            Template::Vue => Installer::Container(
-                NODE_IMAGE,
-                &[
-                    "npm",
-                    "create",
-                    "vite@latest",
-                    ".",
-                    "--",
-                    "--template",
-                    "vue-ts",
-                ],
-            ),
-            Template::React => Installer::Container(
-                NODE_IMAGE,
-                &[
-                    "npm",
-                    "create",
-                    "vite@latest",
-                    ".",
-                    "--",
-                    "--template",
-                    "react-ts",
-                ],
-            ),
-            // SvelteKit rather than Vite's svelte template: the router and the
-            // dev server are the part a local environment manager can host.
-            Template::Svelte => Installer::Container(
-                NODE_IMAGE,
-                &[
-                    "npx",
-                    "sv@latest",
-                    "create",
-                    "--template",
-                    "minimal",
-                    "--types",
-                    "ts",
-                    "--no-add-ons",
-                    "--no-install",
                     ".",
                 ],
             ),
@@ -478,26 +451,6 @@ impl Template {
                     ".",
                 ],
             ),
-            // The lang runtimes. Django ships its own scaffolder; Rails needs
-            // the *full* ruby image — the slim one has no toolchain, and
-            // installing rails there dies compiling websocket-driver's native
-            // extension. Measured both ways.
-            Template::Django => Installer::Container(
-                PYTHON_IMAGE,
-                &[
-                    "sh",
-                    "-c",
-                    "pip install --quiet django && django-admin startproject app .",
-                ],
-            ),
-            Template::Rails => Installer::Container(
-                "ruby:3.3",
-                &[
-                    "sh",
-                    "-c",
-                    "gem install rails --no-document -q && rails new . --skip-bundle --skip-git --force",
-                ],
-            ),
             Template::Slim => Installer::Container(
                 "composer:2",
                 &[
@@ -506,6 +459,91 @@ impl Template {
                     "--no-interaction",
                     "--ignore-platform-reqs",
                     "slim/slim-skeleton",
+                    ".",
+                ],
+            ),
+            Template::Typo3 => Installer::Container(
+                "composer:2",
+                &[
+                    "create-project",
+                    "--prefer-dist",
+                    "--no-interaction",
+                    "--ignore-platform-reqs",
+                    "typo3/cms-base-distribution",
+                    ".",
+                ],
+            ),
+            _ => unreachable!("{} is not a composer template", self.as_str()),
+        }
+    }
+
+    /// The JavaScript frameworks, installed by their own scaffolders on the
+    /// node image.
+    fn node_installer(self) -> Installer {
+        match self {
+            // The JavaScript installers. `--no-install` is not a shortcut: a
+            // node project's Dockerfile runs `npm install` for the container's
+            // own platform, and a host `node_modules` copied into the image is
+            // how an arm64 binary ends up in an amd64 container — the very
+            // thing NODE_DOCKERIGNORE exists to prevent.
+            Template::Nuxt => Installer::Container(
+                NODE_IMAGE,
+                // `--template` and `--force` are both required: without the
+                // first it refuses on a non-interactive terminal, without the
+                // second it refuses because the mount point already exists.
+                &[
+                    "npx",
+                    "nuxi@latest",
+                    "init",
+                    ".",
+                    "--template",
+                    "minimal",
+                    "--packageManager",
+                    "npm",
+                    "--gitInit",
+                    "false",
+                    "--no-install",
+                    "--force",
+                ],
+            ),
+            Template::Vue => Installer::Container(
+                NODE_IMAGE,
+                &[
+                    "npm",
+                    "create",
+                    "vite@latest",
+                    ".",
+                    "--",
+                    "--template",
+                    "vue-ts",
+                ],
+            ),
+            Template::React => Installer::Container(
+                NODE_IMAGE,
+                &[
+                    "npm",
+                    "create",
+                    "vite@latest",
+                    ".",
+                    "--",
+                    "--template",
+                    "react-ts",
+                ],
+            ),
+            // SvelteKit rather than Vite's svelte template: the router and the
+            // dev server are the part a local environment manager can host.
+            Template::Svelte => Installer::Container(
+                NODE_IMAGE,
+                &[
+                    "npx",
+                    "sv@latest",
+                    "create",
+                    "--template",
+                    "minimal",
+                    "--types",
+                    "ts",
+                    "--no-add-ons",
+                    "--no-install",
                     ".",
                 ],
             ),
@@ -542,24 +580,18 @@ impl Template {
             Template::Angular => Installer::Container(
                 NODE_IMAGE,
                 &[
-                    "npx", "-y", "@angular/cli@latest", "new", "app",
-                    "--directory", ".", "--skip-git", "--skip-install", "--defaults",
+                    "npx",
+                    "-y",
+                    "@angular/cli@latest",
+                    "new",
+                    "app",
+                    "--directory",
+                    ".",
+                    "--skip-git",
+                    "--skip-install",
+                    "--defaults",
                 ],
             ),
-            Template::Typo3 => Installer::Container(
-                "composer:2",
-                &[
-                    "create-project", "--prefer-dist", "--no-interaction",
-                    "--ignore-platform-reqs", "typo3/cms-base-distribution", ".",
-                ],
-            ),
-
-            // Goravel's skeleton is a repository, not a package, so there is
-            // no `go install`-style scaffolder to call; the documented install
-            // is the sequence in GORAVEL_INSTALL, run on the toolchain the
-            // project will build with. The official image has git.
-            Template::Goravel => Installer::Container(GO_IMAGE, &["sh", "-c", GORAVEL_INSTALL]),
-            Template::Masonite => Installer::Container(PYTHON_IMAGE, &["sh", "-c", MASONITE_INSTALL]),
             // `--kit`, `--db` and `--auth-guard` are the three questions the
             // hypermedia kit asks; each answered, nothing is. Dependencies
             // are installed by the command itself and there is no flag
@@ -582,46 +614,6 @@ impl Template {
                     "--pkg=npm",
                 ],
             ),
-            Template::Loco => Installer::Container(RUST_IMAGE, &["sh", "-c", LOCO_INSTALL]),
-
-            // ---- written, not run ------------------------------------------
-            //
-            // Each is the framework's own hello-world, bound to 0.0.0.0 on the
-            // port `manifest::lang_defaults` gives its runtime. The binding is
-            // the load-bearing part: a server on 127.0.0.1 inside a container
-            // answers nothing from outside it, and Traefik is outside it — the
-            // same failure the node dev server taught.
-            //
-            // The two Go ones are written and then tidied: `go.mod` names no
-            // versions, `main.go` names the imports, and `go mod tidy` on the
-            // project's own toolchain resolves each to its newest release.
-            Template::Gin => Installer::FilesThenContainer {
-                files: &[("go.mod", GO_MOD), ("main.go", GIN_MAIN)],
-                image: GO_IMAGE,
-                command: &["go", "mod", "tidy"],
-            },
-            Template::Echo => Installer::FilesThenContainer {
-                files: &[("go.mod", GO_MOD), ("main.go", ECHO_MAIN)],
-                image: GO_IMAGE,
-                command: &["go", "mod", "tidy"],
-            },
-            Template::Flask => Installer::Files(&[
-                ("requirements.txt", "flask>=3.0\n"),
-                ("main.py", FLASK_MAIN),
-            ]),
-            Template::Fastapi => Installer::Files(&[
-                ("requirements.txt", "fastapi>=0.115\nuvicorn[standard]>=0.32\n"),
-                ("main.py", FASTAPI_MAIN),
-            ]),
-            Template::Sinatra => Installer::Files(&[
-                ("Gemfile", SINATRA_GEMFILE),
-                ("app.rb", SINATRA_APP),
-            ]),
-            Template::Rocket => Installer::Files(&[
-                ("Cargo.toml", ROCKET_CARGO),
-                ("Rocket.toml", ROCKET_CONFIG),
-                ("src/main.rs", ROCKET_MAIN),
-            ]),
             Template::Astro => Installer::Container(
                 NODE_IMAGE,
                 &[
@@ -657,6 +649,89 @@ impl Template {
                     "--use-npm",
                 ],
             ),
+            _ => unreachable!("{} is not a node template", self.as_str()),
+        }
+    }
+
+    /// The lang runtimes whose framework ships a scaffolder to run.
+    fn lang_installer(self) -> Installer {
+        match self {
+            // The lang runtimes. Django ships its own scaffolder; Rails needs
+            // the *full* ruby image — the slim one has no toolchain, and
+            // installing rails there dies compiling websocket-driver's native
+            // extension. Measured both ways.
+            Template::Django => Installer::Container(
+                PYTHON_IMAGE,
+                &[
+                    "sh",
+                    "-c",
+                    "pip install --quiet django && django-admin startproject app .",
+                ],
+            ),
+            Template::Rails => Installer::Container(
+                "ruby:3.3",
+                &[
+                    "sh",
+                    "-c",
+                    "gem install rails --no-document -q && rails new . --skip-bundle --skip-git --force",
+                ],
+            ),
+
+            // Goravel's skeleton is a repository, not a package, so there is
+            // no `go install`-style scaffolder to call; the documented install
+            // is the sequence in GORAVEL_INSTALL, run on the toolchain the
+            // project will build with. The official image has git.
+            Template::Goravel => Installer::Container(GO_IMAGE, &["sh", "-c", GORAVEL_INSTALL]),
+            Template::Masonite => Installer::Container(PYTHON_IMAGE, &["sh", "-c", MASONITE_INSTALL]),
+            Template::Loco => Installer::Container(RUST_IMAGE, &["sh", "-c", LOCO_INSTALL]),
+            _ => unreachable!("{} is not a lang template", self.as_str()),
+        }
+    }
+
+    /// The lang runtimes whose hello-world is written here rather than run.
+    fn written_installer(self) -> Installer {
+        match self {
+            // ---- written, not run ------------------------------------------
+            //
+            // Each is the framework's own hello-world, bound to 0.0.0.0 on the
+            // port `manifest::lang_defaults` gives its runtime. The binding is
+            // the load-bearing part: a server on 127.0.0.1 inside a container
+            // answers nothing from outside it, and Traefik is outside it — the
+            // same failure the node dev server taught.
+            //
+            // The two Go ones are written and then tidied: `go.mod` names no
+            // versions, `main.go` names the imports, and `go mod tidy` on the
+            // project's own toolchain resolves each to its newest release.
+            Template::Gin => Installer::FilesThenContainer {
+                files: &[("go.mod", GO_MOD), ("main.go", GIN_MAIN)],
+                image: GO_IMAGE,
+                command: &["go", "mod", "tidy"],
+            },
+            Template::Echo => Installer::FilesThenContainer {
+                files: &[("go.mod", GO_MOD), ("main.go", ECHO_MAIN)],
+                image: GO_IMAGE,
+                command: &["go", "mod", "tidy"],
+            },
+            Template::Flask => Installer::Files(&[
+                ("requirements.txt", "flask>=3.0\n"),
+                ("main.py", FLASK_MAIN),
+            ]),
+            Template::Fastapi => Installer::Files(&[
+                (
+                    "requirements.txt",
+                    "fastapi>=0.115\nuvicorn[standard]>=0.32\n",
+                ),
+                ("main.py", FASTAPI_MAIN),
+            ]),
+            Template::Sinatra => {
+                Installer::Files(&[("Gemfile", SINATRA_GEMFILE), ("app.rb", SINATRA_APP)])
+            }
+            Template::Rocket => Installer::Files(&[
+                ("Cargo.toml", ROCKET_CARGO),
+                ("Rocket.toml", ROCKET_CONFIG),
+                ("src/main.rs", ROCKET_MAIN),
+            ]),
+            _ => unreachable!("{} is not a written template", self.as_str()),
         }
     }
 
@@ -721,8 +796,7 @@ pub fn write_files(template: Template, dir: &Path) -> Result<Vec<String>> {
             std::fs::create_dir_all(parent)
                 .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
         }
-        std::fs::write(&path, contents)
-            .map_err(|e| Error::io(format!("writing {}", path.display()), e))?;
+        crate::atomic::write(&path, contents)?;
         written.push((*name).to_string());
     }
     Ok(written)
@@ -732,22 +806,7 @@ pub fn write_files(template: Template, dir: &Path) -> Result<Vec<String>> {
 pub async fn current_user() -> Option<String> {
     #[cfg(unix)]
     {
-        let read = |flag: &str| {
-            let flag = flag.to_string();
-            async move {
-                let out = tokio::process::Command::new("id")
-                    .arg(flag)
-                    .output()
-                    .await
-                    .ok()?;
-                String::from_utf8_lossy(&out.stdout)
-                    .trim()
-                    .parse::<u32>()
-                    .ok()
-            }
-        };
-        let uid = read("-u").await?;
-        let gid = read("-g").await?;
+        let (uid, gid) = crate::template::host_ids();
         Some(format!("{uid}:{gid}"))
     }
     #[cfg(not(unix))]

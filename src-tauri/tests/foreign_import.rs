@@ -208,14 +208,14 @@ fn a_symlink_is_not_walked_into() {
 fn the_views_source_list_and_the_backends_agree() {
     let view = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../src/views/Projects.vue"
+        "/../src/composables/useAdoption.js"
     ))
-    .expect("the projects view");
+    .expect("the adoption composable");
 
     let line = view
         .lines()
         .find(|line| line.contains("const IMPORT_SOURCES"))
-        .expect("IMPORT_SOURCES in the view");
+        .expect("IMPORT_SOURCES in useAdoption.js");
     let inside = line
         .split_once('[')
         .and_then(|(_, rest)| rest.split_once(']'))
@@ -236,7 +236,7 @@ fn the_views_source_list_and_the_backends_agree() {
     from_backend.sort();
     assert_eq!(
         from_view, from_backend,
-        "Projects.vue's IMPORT_SOURCES and imports::ALL have come apart"
+        "useAdoption.js's IMPORT_SOURCES and imports::ALL have come apart"
     );
 
     // A button is only worth anything if the command layer accepts its id.

@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Domain pane, mounted.
@@ -27,29 +25,13 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { i18n } = await import('@/i18n');
 const DomainPane = (await import('@/components/settings/DomainPane.vue')).default;
 const { useEnvEditor, provideEnvEditor } = await import('@/composables/useEnvEditor');
-
-const vuetify = createVuetify({ components, directives });
 
 /**
  * Mounted under a host that provides a *loaded* editor, which is what
@@ -81,7 +63,7 @@ async function render(props = {}) {
     {
       props,
       attachTo: host,
-      global: { plugins: [createPinia(), vuetify, i18n] },
+      global: globalOptions({ pinia: true }),
     }
   );
 
@@ -378,7 +360,7 @@ describe('the DNS pane', () => {
     const component = (await DnsPane()).default;
     const wrapper = mount(
       { components: { DnsPane: component }, template: '<v-app><DnsPane /></v-app>' },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
     await flushPromises();
     return wrapper;
@@ -559,7 +541,7 @@ describe('the custom routes pane', () => {
     const component = (await RoutesPane()).default;
     const wrapper = mount(
       { components: { RoutesPane: component }, template: '<v-app><RoutesPane /></v-app>' },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
     await flushPromises();
     return wrapper;

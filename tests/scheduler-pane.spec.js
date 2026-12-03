@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * Named jobs on a timer, for one project.
@@ -20,30 +18,13 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
-const { i18n } = await import('@/i18n');
 const en = (await import('@/i18n/locales/en.js')).default;
 const SchedulerPane = (await import('@/components/project/SchedulerPane.vue')).default;
 const { argvFor, kindOf, presetFor, textOf } = await import('@/composables/useScheduler');
-
-const vuetify = createVuetify({ components, directives });
 
 const CLEANUP = {
   id: 'cache-cleanup',
@@ -70,7 +51,7 @@ const mountPane = (name = 'shop', running = true) =>
       props: ['name', 'running'],
       template: '<v-app><SchedulerPane :name="name" :running="running" /></v-app>',
     },
-    { props: { name, running }, global: { plugins: [vuetify, i18n] } }
+    { props: { name, running }, global: globalOptions() }
   );
 
 beforeEach(() => {
@@ -128,19 +109,23 @@ describe('the form', () => {
     const pane = mountPane();
     await flushPromises();
 
-    await pane.findAll('button').find((b) => b.text() === 'New job').trigger('click');
+    await pane
+      .findAll('button')
+      .find((b) => b.text() === 'New job')
+      .trigger('click');
     await flushPromises();
 
     // Found by its own label rather than by position: a v-select renders a
     // text input too, so an index here would silently start typing into the
     // frequency dropdown the next time the form is reordered.
-    const label = pane
-      .findAll('.v-text-field')
-      .find((f) => f.text().includes(en.scheduler.label));
+    const label = pane.findAll('.v-text-field').find((f) => f.text().includes(en.scheduler.label));
     await label.find('input').setValue('Nightly prune');
     await flushPromises();
 
-    await pane.findAll('button').find((b) => b.text() === 'Save').trigger('click');
+    await pane
+      .findAll('button')
+      .find((b) => b.text() === 'Save')
+      .trigger('click');
     await flushPromises();
 
     const [, name, jobs] = calls.find(([n]) => n === 'schedulerSave');

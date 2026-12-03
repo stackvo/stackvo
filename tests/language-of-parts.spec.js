@@ -99,7 +99,7 @@ const PASSAGES = [
     what: "a sidecar's description, written in the project's own stackvo.json",
   },
   {
-    file: 'src/views/Settings.vue',
+    file: 'src/components/settings/AboutPane.vue',
     anchor: 'lang=""',
     what: "the publisher's release note, out of the updater manifest",
   },

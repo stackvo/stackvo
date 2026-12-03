@@ -92,6 +92,8 @@ function definedIn(css) {
 describe.each(FAMILIES)('the $name panes', ({ dir, sheet, view, ancestor, chrome }) => {
   const panes = readdirSync(dir).filter((f) => f.endsWith('.vue'));
   const shared = definedIn(readFileSync(sheet, 'utf8'));
+  // The app-wide utilities (`.min-w-0`, `.mono`) reach every pane by design.
+  const global = definedIn(readFileSync('src/styles/global.css', 'utf8'));
 
   it('are actually a set of panes, not one file that was renamed', () => {
     expect(panes.length).toBeGreaterThan(10);
@@ -102,7 +104,9 @@ describe.each(FAMILIES)('the $name panes', ({ dir, sheet, view, ancestor, chrome
 
     // A pane may carry its own rules; those count too.
     const own = definedIn(source.slice(source.indexOf('<style')));
-    const missing = [...classesIn(source)].filter((c) => !shared.has(c) && !own.has(c));
+    const missing = [...classesIn(source)].filter(
+      (c) => !shared.has(c) && !own.has(c) && !global.has(c)
+    );
 
     expect(missing, `${file} names classes no stylesheet reaches`).toEqual([]);
   });

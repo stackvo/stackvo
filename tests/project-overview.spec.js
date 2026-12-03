@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { createPinia } from 'pinia';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Configuration pane's read-only summary of what a project *is*.
@@ -23,32 +20,15 @@ globalThis.visualViewport = undefined;
 
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          const reply = replies[name];
-          if (typeof reply === 'function') return Promise.resolve(reply(...args));
-          return Promise.resolve(reply ?? null);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { fallback: null })
+);
 
 beforeEach(() => {
   for (const key of Object.keys(replies)) delete replies[key];
 });
 
-const { i18n } = await import('@/i18n');
 const OverviewPane = (await import('@/components/project/OverviewPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const project = (runtime) => ({
   name: 'shop',
@@ -66,7 +46,7 @@ const mountPane = (runtime) =>
     },
     // Pinia because the verify list's long repairs wait on the operations
     // store's busy flag, the one RemedyAlert and the page share.
-    { props: { project: project(runtime) }, global: { plugins: [createPinia(), vuetify, i18n] } }
+    { props: { project: project(runtime) }, global: globalOptions({ pinia: true }) }
   );
 
 describe('the container path a project page offers', () => {

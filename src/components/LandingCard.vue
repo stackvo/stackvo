@@ -1,7 +1,7 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useLanding } from '@/composables/useLanding';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import HelpButton from '@/components/HelpButton.vue';
 
@@ -22,58 +22,7 @@ import HelpButton from '@/components/HelpButton.vue';
  */
 const { t } = useI18n();
 
-const status = ref(null);
-const busy = ref(false);
-const error = ref(null);
-
-async function load() {
-  try {
-    status.value = await api.landingStatus();
-  } catch (e) {
-    // No workspace is the common case on first run, not a fault worth an
-    // alert on the dashboard.
-    status.value = null;
-    error.value = null;
-  }
-}
-
-async function start() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.landingStart();
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function stop() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.landingStop();
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function refresh() {
-  busy.value = true;
-  error.value = null;
-  try {
-    status.value = await api.landingRefresh();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+const { status, busy, error, load, start, stop, refresh, openInBrowser } = useLanding();
 
 onMounted(load);
 </script>
@@ -90,7 +39,7 @@ onMounted(load);
           v-if="status.running"
           type="button"
           class="field-link text-caption"
-          @click="api.openInBrowser(status.url)"
+          @click="openInBrowser(status.url)"
         >
           {{ status.url }}
         </button>

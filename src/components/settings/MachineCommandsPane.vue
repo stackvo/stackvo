@@ -1,7 +1,7 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useMachineCommands } from '@/composables/useMachineCommands';
 import { useCopyTick } from '@/composables/useCopyTick';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 
@@ -26,22 +26,10 @@ import SettingsGroup from '@/components/SettingsGroup.vue';
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const state = ref(null);
-const loading = ref(true);
+const { state, loading, load } = useMachineCommands();
 
 /** The rows, as `[id, command]`, in the order the file declared them. */
 const rows = () => Object.entries(state.value?.commands ?? {});
-
-async function load() {
-  loading.value = true;
-  try {
-    // Best effort: a workspace that cannot be read is an empty pane with its
-    // path line still showing, not a page that refuses to open.
-    state.value = await api.machineCommands().catch(() => null);
-  } finally {
-    loading.value = false;
-  }
-}
 
 onMounted(load);
 </script>

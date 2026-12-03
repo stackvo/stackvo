@@ -20,6 +20,8 @@
 //! somebody deletes while refactoring an error path, not the one they get
 //! subtly wrong.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
@@ -75,7 +77,7 @@ const PROMISED: &[(&str, &str)] = &[
 
 #[test]
 fn every_promised_act_has_a_call_site() {
-    let commands = read("src/commands.rs");
+    let commands = common::commands_source();
 
     let missing: Vec<&str> = PROMISED
         .iter()
@@ -88,7 +90,7 @@ fn every_promised_act_has_a_call_site() {
 
     assert!(
         missing.is_empty(),
-        "audit.rs promises to record these and commands.rs never does:\n  {}",
+        "audit.rs promises to record these and the command layer never does:\n  {}",
         missing.join("\n  ")
     );
 }
@@ -155,7 +157,7 @@ fn the_trail_is_not_swept_up_by_the_log_rotation() {
 /// `.env` values must never reach the trail.
 #[test]
 fn the_env_entry_records_keys_and_not_values() {
-    let commands = read("src/commands.rs");
+    let commands = common::commands_source();
 
     // The argument list, not "up to the first `)`" — the first version of this
     // cut inside `keys()` and reported the production code as wrong when it was

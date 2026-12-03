@@ -614,7 +614,7 @@ async fn trust_listing() -> Option<String> {
     // The system store is not where Firefox and Chrome look. mkcert installs
     // into NSS as well, and a CA present in one and not the other is the exact
     // state that produces "it works in curl but not in the browser".
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::appdir::home() {
         let db = format!("sql:{}", home.join(".pki/nssdb").display());
         if let Ok(out) = tokio::process::Command::new("certutil")
             .args(["-L", "-d", &db])
@@ -658,7 +658,7 @@ pub async fn ca_trusted_for(cert: &Path) -> Option<bool> {
 /// state nothing here creates. Asking them all would be three subprocesses to
 /// re-answer a question the first one settled.
 pub async fn firefox_trust(ca_pem: Option<&[u8]>) -> TrustStore {
-    let Some(home) = dirs::home_dir() else {
+    let Some(home) = crate::appdir::home() else {
         return TrustStore {
             id: "firefox",
             trusted: None,

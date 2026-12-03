@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The starting points a project with no recipe of its own is offered.
@@ -21,22 +19,17 @@ const projectProviders = vi.fn();
 const providerRecipes = vi.fn();
 const providerRecipeAdd = vi.fn();
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: {
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({
     projectProviders: (...args) => projectProviders(...args),
     providerRecipes: (...args) => providerRecipes(...args),
     providerRecipeAdd: (...args) => providerRecipeAdd(...args),
     dbTargets: () => Promise.resolve([]),
-  },
-}));
+  })
+);
 
 const { i18n } = await import('@/i18n');
 const ProvidersPane = (await import('@/components/project/ProvidersPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const RECIPES = [
   {
@@ -75,7 +68,7 @@ async function mountPane() {
       components: { ProvidersPane },
       template: '<v-app><ProvidersPane name="shop" /></v-app>',
     },
-    { global: { plugins: [vuetify, i18n] } }
+    { global: globalOptions() }
   );
   await new Promise((resolve) => setTimeout(resolve, 0));
   await wrapper.vm.$nextTick();

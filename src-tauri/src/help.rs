@@ -189,8 +189,8 @@ pub async fn current(topic: &str, locale: &str) -> Result<String> {
     let key = format!("{wanted}/{topic}");
     let pulled_this_run = fetched()
         .lock()
-        .map(|seen| seen.contains(&key))
-        .unwrap_or(false);
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(&key);
     if pulled_this_run {
         if let Some(root) = &root {
             if let Ok(text) = read_cached(root, topic, wanted) {
@@ -209,11 +209,14 @@ pub async fn current(topic: &str, locale: &str) -> Result<String> {
                 if let Some(parent) = path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                let _ = std::fs::write(&path, &text);
+                if let Err(e) = crate::atomic::write(&path, &text) {
+                    tracing::warn!(path = %path.display(), error = %e, "the help document was not cached");
+                }
             }
-            if let Ok(mut seen) = fetched().lock() {
-                seen.insert(key);
-            }
+            fetched()
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(key);
             Ok(text)
         }
         Fetched::Missing => Err(Error::not_found(format!(

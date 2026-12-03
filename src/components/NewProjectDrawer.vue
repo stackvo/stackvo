@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useProjectSetup } from '@/composables/useProjectSetup';
 import { useAppStore } from '@/stores/app';
 import { blankForm, formToSpec, isIncompatible, overExtensionLimit } from '@/lib/manifest';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -13,6 +13,8 @@ const emit = defineEmits(['update:modelValue', 'created']);
 
 const { t } = useI18n();
 const app = useAppStore();
+
+const setup = useProjectSetup();
 
 const fields = ref(null);
 
@@ -209,8 +211,8 @@ async function load() {
   try {
     // Its own call and its own failure: git missing is not a reason for the
     // whole panel to error, it is a reason for one card not to be there.
-    gitAvailable.value = await api.gitAvailable().catch(() => false);
-    catalog.value = await api.catalogGet();
+    gitAvailable.value = await setup.gitAvailable().catch(() => false);
+    catalog.value = await setup.catalog();
     form.value.phpVersion = catalog.value.runtimes.find((r) => r.id === 'php')?.default ?? '8.4';
     form.value.nodeVersion = catalog.value.runtimes.find((r) => r.id === 'node')?.default ?? '24';
     form.value.server = catalog.value.defaultServer;
@@ -236,7 +238,7 @@ async function validate() {
     return;
   }
   try {
-    report.value = await api.projectValidate(form.value.name, formToSpec(form.value, app.tld));
+    report.value = await setup.validate(form.value.name, formToSpec(form.value, app.tld));
   } catch (e) {
     error.value = e;
   }
@@ -249,28 +251,28 @@ async function create() {
     if (cloning.value) {
       // Clone, then one of two follow-ups. StackVo authenticates nothing here;
       // the user's own git and ssh config do the work.
-      const { name, hasManifest } = await api.projectClone(gitUrl.value, form.value.name || null);
+      const { name, hasManifest } = await setup.clone(gitUrl.value, form.value.name || null);
       if (hasManifest) {
         // The repository brought its own settings, which is what `stackvo.json`
         // being commit-friendly is for. They are the team's answer and are not
         // overwritten by a form field that was pre-filled, not chosen — the
         // Manifest tab is where they get changed. Only the compose files, the
         // hosts entry and the certificate are still owed.
-        await api.projectRegister(name);
+        await setup.register(name);
       } else {
         // Nothing committed, so this is the same detection a scaffold gets.
-        await api.projectAdopt(name, null, { domain: form.value.domain || null });
+        await setup.adopt(name, { domain: form.value.domain || null });
       }
     } else if (scaffolding.value) {
       // Install first, adopt second: adoption is the same detection a git
       // clone gets, so the manifest reflects what the installer wrote.
-      await api.projectScaffold(form.value.name, template.value);
+      await setup.scaffold(form.value.name, template.value);
       // Detection fills the runtime and the document root from what the
       // installer wrote. The rest it cannot know: a domain is a choice, and a
       // `composer.json` states the PHP floor the framework needs rather than
       // the version to run it on — read as an answer, `"php": "^8.3"` puts a
       // brand-new Laravel on 8.3. Those ride along as overrides.
-      await api.projectAdopt(form.value.name, null, {
+      await setup.adopt(form.value.name, {
         domain: form.value.domain || null,
         ...(phpScaffold.value
           ? {
@@ -281,7 +283,7 @@ async function create() {
           : {}),
       });
     } else {
-      await api.projectCreate(formToSpec(form.value, app.tld));
+      await setup.create(formToSpec(form.value, app.tld));
     }
     emit('created');
     emit('update:modelValue', false);

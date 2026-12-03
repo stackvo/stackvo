@@ -1,10 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import ServiceDetailSheet from '@/components/ServiceDetailSheet.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The connection string section, and the one thing it exists to prevent.
@@ -35,10 +32,8 @@ const api = vi.hoisted(() => ({
 // `asList` is the real guard, not a stub — see views-render.spec.js. The sheet
 // reads it since the instance list arrived, and a mock without it fails
 // at import rather than in an assertion.
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 vi.mock('@/lib/events', () => ({ listenAll: vi.fn(async () => () => {}) }));
-
-const vuetify = createVuetify({ components, directives });
 
 /** A row as `services_list` builds it — every field, so the fixture cannot
  *  quietly disagree with the boundary about what a service is. */
@@ -124,7 +119,7 @@ const mountSheet = (service = MONGO) =>
       // `teleport: true` renders the sheet in place. Without it the panel lands
       // on `document.body`, outside the wrapper, and every assertion reads an
       // empty string as "the section is missing".
-      global: { plugins: [vuetify, i18n], stubs: { teleport: true } },
+      global: globalOptions({ stubs: { teleport: true } }),
     }
   );
 
@@ -270,7 +265,7 @@ const mountSheetForOverlays = (service = MONGO) => {
           <ServiceDetailSheet :service="service" tld="stackvo.loc" :model-value="true" />
         </v-app>`,
     },
-    { props: { service }, global: { plugins: [vuetify, i18n] }, attachTo: document.body }
+    { props: { service }, global: globalOptions(), attachTo: document.body }
   );
   live.push(wrapper);
   return wrapper;

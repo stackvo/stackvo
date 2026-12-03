@@ -657,9 +657,13 @@ impl Alarms {
 /// background connection to somebody's production box every four seconds is a
 /// cost nobody asked for. Twenty seconds is inside the minute somebody would
 /// take to notice on their own.
-const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
+pub const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Watch the running projects, and say when something in one breaks.
+/// One look at the running projects, saying what broke since the last.
+///
+/// The loop that calls this every [`WATCH_INTERVAL`] lives with the app's other
+/// background jobs in `background.rs`, which holds the window's state; this
+/// takes the root, the two tables it remembers into, and somewhere to report.
 ///
 /// ## Why this is in the backend at all
 ///
@@ -679,26 +683,12 @@ const WATCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(20);
 /// are rather than trying every project it knows about: a stopped project has
 /// no container to exec into, and a `docker exec` that can only fail is a
 /// process started twenty seconds at a time for nothing.
-pub fn watch(app: tauri::AppHandle) {
-    tauri::async_runtime::spawn(async move {
-        loop {
-            tokio::time::sleep(WATCH_INTERVAL).await;
-            if let Err(e) = sweep(&app).await {
-                // A workspace that has moved, or an engine that is not there.
-                // Logged rather than raised: this is a background loop, and
-                // there is no caller to hand an error to.
-                tracing::debug!("supervisor watch: {}", e.message);
-            }
-        }
-    });
-}
-
-async fn sweep(app: &tauri::AppHandle) -> crate::error::Result<()> {
-    use tauri::{Emitter, Manager};
-
-    let state = app.state::<crate::commands::AppState>();
-    let root = state.root()?;
-
+pub async fn sweep(
+    sink: &dyn crate::progress::ProgressSink,
+    root: &std::path::Path,
+    watch: &std::sync::Mutex<Watch>,
+    alarms: &std::sync::Mutex<Alarms>,
+) -> crate::error::Result<()> {
     let running: Vec<String> = crate::engine::stackvo_containers()
         .await?
         .into_iter()
@@ -706,7 +696,7 @@ async fn sweep(app: &tauri::AppHandle) -> crate::error::Result<()> {
         .map(|(id, _)| id)
         // Workers, scheduled jobs and service instances carry their own
         // prefixes; a project's container is the one whose id is just its name.
-        .filter(|id| !id.contains('-') || crate::workspace::project_dir(&root, id).is_ok())
+        .filter(|id| !id.contains('-') || crate::workspace::project_dir(root, id).is_ok())
         .collect();
 
     for project in running {
@@ -715,13 +705,13 @@ async fn sweep(app: &tauri::AppHandle) -> crate::error::Result<()> {
         // The same watch the pane uses, so a restart seen here counts for the
         // table too — and the two never disagree about how many there were.
         let mut seen = {
-            let Ok(mut held) = state.supervisor_watch.lock() else {
+            let Ok(mut held) = watch.lock() else {
                 continue;
             };
             std::mem::take(&mut *held)
         };
         let looked = snapshot(&mut seen, &target).await;
-        if let Ok(mut held) = state.supervisor_watch.lock() {
+        if let Ok(mut held) = watch.lock() {
             *held = seen;
         }
 
@@ -732,17 +722,17 @@ async fn sweep(app: &tauri::AppHandle) -> crate::error::Result<()> {
         let Ok(mut snapshot) = looked else {
             continue;
         };
-        attach_checks(&root, &mut snapshot).await;
+        attach_checks(root, &mut snapshot).await;
 
         let raised = {
-            let Ok(mut alarms) = state.supervisor_alarms.lock() else {
+            let Ok(mut alarms) = alarms.lock() else {
                 continue;
             };
             alarms.changed(&project, &snapshot)
         };
 
         for alarm in raised {
-            let _ = app.emit("supervisor:alarm", &alarm);
+            crate::progress::emit(sink, "supervisor:alarm", &alarm);
         }
     }
 

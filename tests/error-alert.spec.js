@@ -1,20 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import { createI18n } from 'vue-i18n';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import en from '@/i18n/locales/en.js';
 import tr from '@/i18n/locales/tr.js';
+import { globalOptions } from './support/mount.js';
 
-const vuetify = createVuetify({ components, directives });
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } });
 
 function render(error) {
   return mount(ErrorAlert, {
     props: { error },
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions({ i18n }),
   });
 }
 
@@ -64,7 +61,7 @@ describe('ErrorAlert', () => {
 describe('the hint', () => {
   function alert(error, locale = 'en') {
     const scoped = createI18n({ legacy: false, locale, messages: { en, tr } });
-    return mount(ErrorAlert, { props: { error }, global: { plugins: [vuetify, scoped] } });
+    return mount(ErrorAlert, { props: { error }, global: globalOptions({ i18n: scoped }) });
   }
 
   it('is translated when the error carries a key', () => {

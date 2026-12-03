@@ -947,8 +947,8 @@ export interface IdleProject {
 }
 
 export interface Install {
-    /** 'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail' */
-    source: 'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail';
+    /** 'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail' | 'herd' | 'ddev' */
+    source: 'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail' | 'herd' | 'ddev';
     /** string — the installation root, or for Valet/Sail the directory that was pointed at */
     path: string;
     /**
@@ -3509,7 +3509,7 @@ export interface StackvoApi {
   /**
    * Pre-flight the new-project form against project.schema.json + php-extensions.json before anything touches disk. Today a bad extension name is only discovered when the Docker build fails minutes later.
    */
-  projectValidate(spec: ProjectSpec): Promise<ValidationReport>;
+  projectValidate(name: string, spec: ProjectSpec): Promise<ValidationReport>;
   projectCreate(spec: ProjectSpec): Promise<OperationId>;
   projectDelete(name: string, removeFiles?: boolean): Promise<void>;
   /**
@@ -3519,7 +3519,7 @@ export interface StackvoApi {
   /**
    * The same, for an installation somewhere this app did not think to look — the well-known paths are installer defaults and people move things.
    */
-  importsScanAt(source: 'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail', path: string): Promise<Install | null>;
+  importsScanAt(source: 'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail' | 'herd' | 'ddev', path: string): Promise<Install | null>;
   /**
    * Brings one site into the workspace. The generator bind-mounts ${PROJECTS}/<name>, so a project lives under the projects directory or it does not exist — an import is a file operation, and this is that half only.
    */

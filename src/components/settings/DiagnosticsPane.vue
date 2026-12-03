@@ -1,8 +1,9 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppStore } from '@/stores/app';
-import { api } from '@/lib/ipc';
+import { useDiagnostics } from '@/composables/useDiagnostics';
+import { useOpener } from '@/composables/useOpener';
 import { bytes } from '@/lib/format';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import DoctorPanel from '@/components/DoctorPanel.vue';
@@ -19,14 +20,31 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
 const { t } = useI18n();
 const app = useAppStore();
 
-const logs = ref(null);
+const {
+  logs,
+  images,
+  moving,
+  compliance,
+  clauses,
+  load,
+  bundle,
+  bundling,
+  bundleError,
+  saveBundle,
+  comparison,
+  comparing,
+  comparisonError,
+  compare,
+  egress,
+  egressing,
+  egressError,
+  loadEgress,
+} = useDiagnostics();
+const { openFolder } = useOpener();
 
 // The diagnostic archive. `bundle` holds the last result so the pane can name
 // what went in — a success toast that says "saved" leaves the user to open the
 // zip to find out whether the thing they were asked for is in it.
-const bundling = ref(false);
-const bundle = ref(null);
-const bundleError = ref(null);
 
 /**
  * Collect the bundle to a path the user picks.
@@ -40,27 +58,21 @@ const bundleError = ref(null);
 async function saveDiagnosticBundle() {
   bundleError.value = null;
   bundle.value = null;
+  let path;
   try {
     const { save } = await import('@tauri-apps/plugin-dialog');
-    const path = await save({
+    path = await save({
       defaultPath: `stackvo-diagnostics.zip`,
       filters: [{ name: 'Zip archive', extensions: ['zip'] }],
     });
-    if (!path) return;
-
-    bundling.value = true;
-    bundle.value = await api.diagnosticsBundle(path);
   } catch (e) {
     bundleError.value = e;
-  } finally {
-    bundling.value = false;
+    return;
   }
+  if (path) await saveBundle(path);
 }
 // Somebody else's machine, held against this one. `comparison` is kept so the
 // pane can show the answer rather than a toast that says it looked.
-const comparing = ref(false);
-const comparison = ref(null);
-const comparisonError = ref(null);
 
 /**
  * Compare a bundle somebody sent with what this machine is right now.
@@ -77,21 +89,18 @@ const comparisonError = ref(null);
 async function compareWithBundle() {
   comparisonError.value = null;
   comparison.value = null;
+  let path;
   try {
     const { open } = await import('@tauri-apps/plugin-dialog');
-    const path = await open({
+    path = await open({
       multiple: false,
       filters: [{ name: 'Diagnostic bundle', extensions: ['zip', 'json', 'txt'] }],
     });
-    if (!path) return;
-
-    comparing.value = true;
-    comparison.value = await api.diagnosticsCompare(path);
   } catch (e) {
     comparisonError.value = e;
-  } finally {
-    comparing.value = false;
+    return;
   }
+  if (path) await compare(path);
 }
 
 /**
@@ -115,53 +124,12 @@ const engineRows = computed(() => {
   ];
 });
 
-/**
- * The images this app runs and did not build.
- *
- * `pkg::MOVING_TAGS` forbids `latest` for a third-party package — *"an image
- * that changes under a fixed manifest has no digest the manifest can pin"* —
- * and six of these ship on it. So the rule applied to everybody except this
- * application, and the day a broken `cloudflared:latest` is published every
- * user's tunnels stop at once with no version to go back to.
- *
- * Shown here because "what will this machine pull, and from where" is a fact
- * about the machine, which is what this pane is. Shown to everyone rather than
- * only on a managed machine: the moving tag is true either way, and the person
- * whose tunnels break is not usually the one with a policy file.
- */
-const images = ref([]);
-const moving = computed(() => images.value.filter((i) => i.moving));
-
-/**
- * Is any of the administrator's policy actually in force on this machine?
- *
- * `policyStatus` above answers what the file says. This answers whether it
- * holds here, and most of what it finds is not somebody breaking a rule — it is
- * a rule that arrived on a machine that was already set up and still has work
- * to do: a project generated before the registry mirror, a package installed
- * before the list that would have refused it, an index cached before the
- * signature became mandatory.
- *
- * Rendered only on a managed machine. On every other one the honest report is
- * "there is no policy", which the pane above already says by not appearing.
- *
- * The states are ordered by what somebody has to do about them, not by name:
- * bypassed is work, unmeasured is a question, silent is nothing at all.
- */
-const compliance = ref(null);
-const ORDER = { bypassed: 0, unmeasured: 1, holding: 2, silent: 3 };
 const STATE_COLOUR = {
   bypassed: 'warning',
   unmeasured: 'info',
   holding: 'success',
   silent: 'surface-variant',
 };
-
-const clauses = computed(() =>
-  [...(compliance.value?.clauses ?? [])].sort(
-    (a, b) => (ORDER[a.state] ?? 9) - (ORDER[b.state] ?? 9)
-  )
-);
 
 /**
  * `market.allowedPackages` → `market_allowedPackages`.
@@ -174,35 +142,6 @@ const clauses = computed(() =>
  */
 const labelKey = (id) => `settings.compliance.clause.${id.replace(/\./g, '_')}`;
 
-/**
- * What can leave this machine, as far as Docker can say.
- *
- * Beside the images card because the two are halves of one question: that one
- * answers what this machine *pulls* and from where, and this answers what its
- * containers *can reach* — and, for anybody who set a registry mirror, which
- * containers did not come through it.
- *
- * Asked rather than loaded with the pane. It inspects every container and reads
- * a stats sample per running one; cheap when somebody presses a button, rude on
- * a timer.
- */
-const egress = ref(null);
-const egressing = ref(false);
-const egressError = ref(null);
-
-async function loadEgress() {
-  egressing.value = true;
-  egressError.value = null;
-  try {
-    egress.value = await api.egressReport();
-  } catch (e) {
-    egress.value = null;
-    egressError.value = e;
-  } finally {
-    egressing.value = false;
-  }
-}
-
 const REACH_COLOUR = { outside: 'warning', contained: 'success', unknown: 'surface-variant' };
 
 // Bytes are shown at all only because "this container has sent nothing" is
@@ -210,14 +149,7 @@ const REACH_COLOUR = { outside: 'warning', contained: 'success', unknown: 'surfa
 // invite reading it as a measurement of internet traffic, which it is not.
 const outgoing = (n) => (n > 0 ? bytes(n) : '—');
 
-onMounted(async () => {
-  logs.value = await api.logsInfo().catch(() => null);
-  const policy = await api.policyStatus().catch(() => null);
-  images.value = Array.isArray(policy?.images) ? policy.images : [];
-  // Only on a managed machine, and only after the status call has said so —
-  // one round trip rather than two on the overwhelming majority of machines.
-  if (policy?.active) compliance.value = await api.policyCompliance().catch(() => null);
-});
+onMounted(load);
 </script>
 
 <template>
@@ -262,7 +194,7 @@ onMounted(async () => {
           size="small"
           variant="tonal"
           prepend-icon="mdi-folder-open"
-          @click="api.openFolder(logs.directory)"
+          @click="openFolder(logs.directory)"
         >
           {{ t('settings.openLogs') }}
         </v-btn>

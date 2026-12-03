@@ -27,22 +27,9 @@ globalThis.visualViewport = undefined;
 
 const calls = vi.hoisted(() => []);
 
-vi.mock('@/lib/ipc', () => ({
-  asList: (value) => (Array.isArray(value) ? value : []),
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          return Promise.resolve(null);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies({}, { calls, fallback: null })
+);
 
 // Partial: `@/i18n` also exports the instance `plugins/vuetify.js` reaches for
 // at import time, and a bare stub takes it away from a module this never

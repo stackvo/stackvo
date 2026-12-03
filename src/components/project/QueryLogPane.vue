@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useQueryLog } from '@/composables/useQueryLog';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -30,80 +30,23 @@ import PaneHeader from '@/components/PaneHeader.vue';
  */
 const { t } = useI18n();
 
-/**
- * The databases this workspace runs, asked for here rather than passed in.
- *
- * `db_targets` is a workspace-level answer — which database services exist and
- * whether they are running — and threading it through the page would make this
- * pane's correctness depend on a parent remembering to fetch it.
- */
-const targets = ref([]);
-
-const service = ref(null);
-const session = ref(null);
-const busy = ref(false);
-const error = ref(null);
-
-/**
- * Only the ones that can answer, which is now all four this app runs.
- *
- * The list is still a filter rather than a greyed row: anything else in the
- * workspace — Redis, RabbitMQ, Memcached — keeps no statement log to switch on,
- * and a disabled row invites "why not" for an answer that is a paragraph.
- */
-const usable = computed(() =>
-  asList(targets.value).filter((target) =>
-    ['mysql', 'mariadb', 'postgres', 'mongo'].includes(target.service)
-  )
-);
-
-const recording = computed(() => session.value?.recording === true);
-const repeats = computed(() => asList(session.value?.repeats));
-const entries = computed(() => asList(session.value?.entries));
-
-async function load() {
-  if (!service.value) return;
-  error.value = null;
-  try {
-    session.value = await api.queryLog(service.value);
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-async function toggle(on) {
-  busy.value = true;
-  error.value = null;
-  try {
-    session.value = await api.queryLogRecord(service.value, on);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function clear() {
-  busy.value = true;
-  error.value = null;
-  try {
-    session.value = await api.queryLogClear(service.value);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+const {
+  usable,
+  service,
+  busy,
+  error,
+  recording,
+  repeats,
+  entries,
+  load,
+  loadTargets,
+  toggle,
+  clear,
+} = useQueryLog();
 
 // The first usable target, so the pane opens on something rather than on an
 // empty select somebody has to discover.
-onMounted(async () => {
-  try {
-    targets.value = asList(await api.dbTargets());
-  } catch (e) {
-    error.value = e;
-  }
-});
+onMounted(loadTargets);
 
 watch(
   usable,

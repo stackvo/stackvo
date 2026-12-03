@@ -69,7 +69,7 @@ const keep = argv.includes('--keep');
  * This is the deletion-day checklist's second half. `READERS` in
  * `tests/legacy_env_claims.rs` is the first half and is held by a grep; this
  * half cannot be, because a test that leans on an embedded default names no key
- * — `preflight.rs` asks `commands.rs` a question and expects phpMyAdmin to be
+ * — `preflight.rs` asks `hosts.rs` a question and expects phpMyAdmin to be
  * on, which is true only because `SERVICE_PHPMYADMIN_ENABLE=true` is a default
  * this constant supplies.
  *
@@ -91,7 +91,7 @@ const EXPECTED = [
   {
     test: 'preflight::tests::a_fresh_install_asks_for_the_two_core_names_and_nothing_else',
     file: 'src-tauri/src/preflight.rs',
-    why: 'reads no legacy key itself. It asks `commands::service_domains_for_test`, which builds a hostname from `env.service_url(id)` — so the row survives on `SERVICE_PHPMYADMIN_URL` arriving as an embedded default, not on anything the test states.',
+    why: 'reads no legacy key itself. It asks `hosts::service_domains_from`, which builds a hostname from `env.service_url(id)` — so the row survives on `SERVICE_PHPMYADMIN_URL` arriving as an embedded default, not on anything the test states.',
   },
   {
     test: 'skeleton::tests::no_real_credential_is_compiled_into_the_binary',

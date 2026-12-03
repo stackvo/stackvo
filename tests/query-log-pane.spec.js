@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * F-1's screen, and specifically the half of it that is different per database.
@@ -24,29 +22,12 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
-const { i18n } = await import('@/i18n');
 const en = (await import('@/i18n/locales/en.js')).default;
 const QueryLogPane = (await import('@/components/project/QueryLogPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 /** One database running, named by the caller. */
 const target = (service) => ({ service, kind: service, running: true, enabled: true });
@@ -68,7 +49,7 @@ const RECORDING = {
 const mountPane = () =>
   mount(
     { components: { QueryLogPane }, template: '<v-app><QueryLogPane /></v-app>' },
-    { global: { plugins: [vuetify, i18n] } }
+    { global: globalOptions() }
   );
 
 /** Mounted, loaded, and recording on whichever database is listed. */

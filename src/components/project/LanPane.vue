@@ -1,8 +1,8 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { useCopyTick } from '@/composables/useCopyTick';
+import { useLan } from '@/composables/useLan';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import QrCode from '@/components/QrCode.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
@@ -30,44 +30,22 @@ const emit = defineEmits(['changed']);
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const status = ref(null);
-const busy = ref(false);
-const error = ref(null);
-
-/**
- * The switch reads the stored intent out of the status rather than out of a
- * manifest fetched beside it. One source: a manifest says the project asked and
- * the status says what it currently answers on, and two fetches that can
- * disagree is a switch that shows off beside a live address.
- */
-const row = computed(() => status.value?.projects?.find((p) => p.name === props.name) ?? null);
-const shared = computed(() => row.value !== null);
-/** Null when the project asked and this machine has no address to build one. */
-const host = computed(() => row.value?.host ?? null);
-
-async function load() {
-  try {
-    status.value = await api.lanStatus();
-  } catch (e) {
-    error.value = e;
-  }
-}
+const {
+  status,
+  busy,
+  error,
+  shared,
+  host,
+  load,
+  toggle: share,
+  openInBrowser,
+} = useLan(toRef(props, 'name'));
 
 async function toggle(enabled) {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.projectLanShare(props.name, enabled);
-    await load();
-    // The name only reaches the router and the certificate on a regenerate,
-    // and this pane deliberately does not do that itself — see the note the
-    // command carries. The page above owns that decision.
-    emit('changed');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
+  // The name only reaches the router and the certificate on a regenerate, and
+  // this pane deliberately does not do that itself — see the note the command
+  // carries. The page above owns that decision.
+  if (await share(enabled)) emit('changed');
 }
 
 watch(() => props.name, load, { immediate: true });
@@ -103,7 +81,7 @@ watch(() => props.name, load, { immediate: true });
 
     <template v-else-if="shared && host">
       <div class="d-flex align-center ga-2 flex-wrap mt-3">
-        <button type="button" class="field-link" @click="api.openInBrowser(`https://${host}`)">
+        <button type="button" class="field-link" @click="openInBrowser(`https://${host}`)">
           {{ host }}
         </button>
         <v-btn

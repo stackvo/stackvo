@@ -25,6 +25,8 @@
 //! `contains("reveal")` heuristic would pass today and miss the first command
 //! called something else, which is the only kind of miss that matters here.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -102,7 +104,8 @@ fn functions(module: &str, source: &str) -> Vec<Func> {
             .rsplit("\n\n")
             .next()
             .unwrap_or(head)
-            .contains("#[tauri::command]");
+            // Prefix, so `#[tauri::command(async)]` counts too.
+            .contains("#[tauri::command");
 
         out.push(Func {
             module: module.to_string(),
@@ -185,23 +188,13 @@ fn declared() -> BTreeSet<String> {
 /// `service_connection` is two modules away and takes a caller-controlled
 /// `reveal: bool`, so no fixed depth would have covered both.
 fn derived() -> BTreeSet<String> {
-    let src = repo_root().join("src-tauri/src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&src)
-        .expect("src-tauri/src is readable")
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-        .collect();
-    files.sort();
-
+    // A module is a name: `config.rs` is `config`, and the command layer is
+    // `commands` whether it is one file or a directory, because a call between
+    // two of its files is written bare, as one inside a file is.
     let mut all: Vec<Func> = Vec::new();
-    for path in &files {
-        let module = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .expect("a source file has a stem")
-            .to_string();
-        let source = std::fs::read_to_string(path).expect("a source file is readable");
-        all.extend(functions(&module, &source));
+    for (name, source) in common::modules() {
+        let module = name.trim_end_matches(".rs").trim_end_matches('/');
+        all.extend(functions(module, &source));
     }
     assert!(
         all.len() > 500,

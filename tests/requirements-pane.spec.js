@@ -1,10 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import RequirementsPane from '@/components/project/RequirementsPane.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The pane that turns a committed declaration into a running stack.
@@ -25,14 +22,12 @@ const api = vi.hoisted(() => ({
 // `asList` as well as `api`: the pane rebuilds what the boundary handed back
 // into the shape it guarantees, rather than assigning it wholesale, and a mock
 // that omits the helper fails the whole file with a message about exports.
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
-
-const vuetify = createVuetify({ components, directives });
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
 const mountPane = () =>
   mount(RequirementsPane, {
     props: { name: 'shop' },
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions(),
   });
 
 const STATE = {

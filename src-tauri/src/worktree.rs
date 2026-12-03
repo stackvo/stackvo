@@ -359,10 +359,7 @@ pub const MAX_TTL_MINUTES: u32 = 7 * 24 * 60;
 /// library, no timezone and no second implementation of anybody's calendar.
 /// `audit.rs` states the same property for the same reason.
 pub fn expiry_in(minutes: u32) -> String {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let now = crate::crash::now_secs();
     crate::audit::rfc3339_of(now + i64::from(minutes.min(MAX_TTL_MINUTES)) * 60)
 }
 
@@ -919,9 +916,7 @@ fn git(dir: &Path, args: &[&str]) -> Option<String> {
     if !crate::git::available() {
         return None;
     }
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = crate::git::command(dir)
         .args(args)
         // The same two as a clone, for the same reason: there is no terminal
         // for git to ask a question in. Neither of these commands should ever
@@ -1116,9 +1111,7 @@ pub fn add_args(path: &Path, branch: &str, create: bool) -> Vec<String> {
 fn is_tracked(path: &Path) -> Option<bool> {
     let dir = path.parent()?;
     let name = path.file_name()?.to_str()?;
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = crate::git::command(dir)
         .args(["ls-files", "--error-unmatch", "--"])
         .arg(name)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -1169,7 +1162,9 @@ pub fn remove(parent_dir: &Path, worktree_path: &Path, force: bool) -> Result<()
     }
     let restore = || {
         if let Some(text) = &saved {
-            let _ = std::fs::write(&overlay, text);
+            if let Err(e) = crate::atomic::write(&overlay, text) {
+                tracing::warn!(path = %overlay.display(), error = %e, "the local overlay could not be put back");
+            }
         }
     };
 
@@ -1180,9 +1175,7 @@ pub fn remove(parent_dir: &Path, worktree_path: &Path, force: bool) -> Result<()
     args.push("--".into());
     args.push(worktree_path.display().to_string());
 
-    let out = std::process::Command::new("git")
-        .arg("-C")
-        .arg(parent_dir)
+    let out = crate::git::command(parent_dir)
         .args(&args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
@@ -1281,7 +1274,7 @@ pub fn exclude_local_file(worktree_dir: &Path) -> bool {
         crate::manifest::LOCAL_FILE
     ));
 
-    std::fs::write(&exclude, text).is_ok()
+    crate::atomic::write(&exclude, &text).is_ok()
 }
 
 // -------------------------------------------------- what a worktree would be

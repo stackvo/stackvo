@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useProjectSetup } from '@/composables/useProjectSetup';
 import { useAppStore } from '@/stores/app';
 import { formFromManifest, formToSpec, overExtensionLimit, specsDiffer } from '@/lib/manifest';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -63,16 +63,15 @@ const canSave = computed(
     report.value?.valid !== false
 );
 
+const setup = useProjectSetup();
+
 async function load() {
   loading.value = true;
   error.value = null;
   report.value = null;
   applyPending.value = false;
   try {
-    const [cat, manifest] = await Promise.all([
-      api.catalogGet(),
-      api.projectManifestRead(props.name),
-    ]);
+    const [cat, manifest] = await Promise.all([setup.catalog(), setup.readManifest(props.name)]);
     catalog.value = cat;
     form.value = formFromManifest(manifest);
     original.value = formToSpec(form.value, app.tld);
@@ -91,7 +90,7 @@ async function load() {
 async function validate() {
   if (!spec.value) return;
   try {
-    report.value = await api.projectValidate(props.name, spec.value);
+    report.value = await setup.validate(props.name, spec.value);
   } catch (e) {
     error.value = e;
   }
@@ -101,7 +100,7 @@ async function save() {
   busy.value = true;
   error.value = null;
   try {
-    await api.projectManifestWrite(props.name, spec.value);
+    await setup.writeManifest(props.name, spec.value);
     original.value = spec.value;
     applyPending.value = true;
     emit('saved');

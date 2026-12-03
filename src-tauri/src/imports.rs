@@ -253,7 +253,7 @@ pub fn well_known() -> Vec<(Source, PathBuf)> {
         // Valet's root is its config directory, not an install prefix — it has
         // no install prefix, because it is a composer package on the user's
         // PATH. `~/.config/valet` is where it writes everything this reads.
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = crate::appdir::home() {
             out.push((Source::Valet, home.join(".config/valet")));
             // Herd's Valet-shaped config, under Herd's own support directory.
             // Not `~/Herd` — that is where the *sites* are and Herd parks it,
@@ -281,14 +281,14 @@ pub fn well_known() -> Vec<(Source, PathBuf)> {
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         // Valet's Linux forks keep the same config path.
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = crate::appdir::home() {
             out.push((Source::Valet, home.join(".config/valet")));
         }
     }
 
     // DDEV runs on all three, and keeps its registry in the same place on all
     // three, so this is not inside a `cfg`.
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::appdir::home() {
         out.push((Source::Ddev, home.join(".ddev")));
     }
 
@@ -487,7 +487,7 @@ pub fn valet_config(root: &Path) -> (Vec<PathBuf>, String) {
 /// link is the thing somebody typed.
 pub fn valet_sites(source: Source, root: &Path) -> Vec<(String, PathBuf)> {
     let (configured, _) = valet_config(root);
-    let parked = parked_paths(source, configured, dirs::home_dir().as_deref());
+    let parked = parked_paths(source, configured, crate::appdir::home().as_deref());
     let mut out: Vec<(String, PathBuf)> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
 
@@ -1085,7 +1085,7 @@ fn scan_ddev(at: &Path, projects: Option<&Path>) -> Option<Install> {
 /// domain.
 fn ddev_global(at: &Path) -> String {
     let mut roots = vec![at.to_path_buf()];
-    if let Some(home) = dirs::home_dir() {
+    if let Some(home) = crate::appdir::home() {
         roots.push(home.join(".ddev"));
     }
     for root in roots {

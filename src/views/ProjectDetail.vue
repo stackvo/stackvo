@@ -7,67 +7,96 @@ import { useCopyTick } from '@/composables/useCopyTick';
 import { useXdebug } from '@/composables/useXdebug';
 import { useIconRail } from '@/composables/useIconRail';
 import { useHostsPrompt } from '@/composables/useHostsPrompt';
-import IndicatorPane from '@/components/project/IndicatorPane.vue';
-import ContainerPane from '@/components/project/ContainerPane.vue';
-import DockerfilePane from '@/components/project/DockerfilePane.vue';
-import DumpsPane from '@/components/project/DumpsPane.vue';
-import ProvidersPane from '@/components/project/ProvidersPane.vue';
-import QueryLogPane from '@/components/project/QueryLogPane.vue';
-import TimelinePane from '@/components/project/TimelinePane.vue';
-import DevServerPane from '@/components/project/DevServerPane.vue';
-import LogsPane from '@/components/project/LogsPane.vue';
-import PerfPane from '@/components/project/PerfPane.vue';
-import SitePane from '@/components/project/SitePane.vue';
-import PhpIniPane from '@/components/project/PhpIniPane.vue';
-import ManifestPane from '@/components/project/ManifestPane.vue';
-import LocalOverridePane from '@/components/project/LocalOverridePane.vue';
-import HooksPane from '@/components/project/HooksPane.vue';
-import SidecarsPane from '@/components/project/SidecarsPane.vue';
-import WorktreePane from '@/components/project/WorktreePane.vue';
-import BisectPane from '@/components/project/BisectPane.vue';
-import DependenciesPane from '@/components/project/DependenciesPane.vue';
-import BoostPane from '@/components/project/BoostPane.vue';
-import DashboardsPane from '@/components/project/DashboardsPane.vue';
-import DuskPane from '@/components/project/DuskPane.vue';
-import OctanePane from '@/components/project/OctanePane.vue';
-import ComponentsPane from '@/components/project/ComponentsPane.vue';
-import RequirementsPane from '@/components/project/RequirementsPane.vue';
-import OverviewPane from '@/components/project/OverviewPane.vue';
-import ProfilerPane from '@/components/project/ProfilerPane.vue';
-import SpxPane from '@/components/project/SpxPane.vue';
-import WhySlowPane from '@/components/project/WhySlowPane.vue';
-import TunnelPane from '@/components/project/TunnelPane.vue';
-import OAuthPane from '@/components/project/OAuthPane.vue';
-import StripePane from '@/components/project/StripePane.vue';
-import LanPane from '@/components/project/LanPane.vue';
-import SchedulerPane from '@/components/project/SchedulerPane.vue';
-import SupervisorPane from '@/components/project/SupervisorPane.vue';
-import WorkersPane from '@/components/project/WorkersPane.vue';
-import TerminalPane from '@/components/project/TerminalPane.vue';
-import ReplPane from '@/components/project/ReplPane.vue';
-import XdebugPane from '@/components/project/XdebugPane.vue';
-import EditorPane from '@/components/project/EditorPane.vue';
-import ReleasePane from '@/components/project/ReleasePane.vue';
-import DevcontainerPane from '@/components/project/DevcontainerPane.vue';
-import AgentPane from '@/components/project/AgentPane.vue';
+import { useProjectActions } from '@/composables/useProjectActions';
+import { useProjectVerbs } from '@/composables/useProjectVerbs';
+import { useProjectDetail } from '@/composables/useProjectDetail';
+import { useProjectFocus } from '@/composables/useProjectFocus';
+import { useQuickCommands } from '@/composables/useQuickCommands';
 import { useOperationsStore } from '@/stores/operations';
-import { useAppStore } from '@/stores/app';
-import { api, asList } from '@/lib/ipc';
+import { lazyExport } from '@/lib/lazy';
+import { sectionsFor } from '@/views/project-sections';
 import PageLayout from '@/components/PageLayout.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import HostsDialog from '@/components/HostsDialog.vue';
 import ProjectSettingsSheet from '@/components/ProjectSettingsSheet.vue';
-import { quickCommandAbout } from '@/lib/catalogue-text';
+import ProjectHeader from '@/components/project/ProjectHeader.vue';
+import ProjectFocusDialog from '@/components/project/ProjectFocusDialog.vue';
+
+/**
+ * The panes, one chunk per section, fetched the first time that section opens.
+ *
+ * Only one section is ever on screen, and the page used to pay for all
+ * forty-three panes before it could draw the first — xterm's terminal among
+ * them. Every pane of a section shares one chunk, so opening a tab is one
+ * fetch. A chunk that fails to load reloads the window once, as a route's
+ * does; see `lib/lazy.js`.
+ */
+const indicatorPanes = () => import('@/components/project/sections/indicator.js');
+const IndicatorPane = lazyExport(indicatorPanes, 'IndicatorPane');
+const configurationPanes = () => import('@/components/project/sections/configuration.js');
+const OverviewPane = lazyExport(configurationPanes, 'OverviewPane');
+const DependenciesPane = lazyExport(configurationPanes, 'DependenciesPane');
+const BoostPane = lazyExport(configurationPanes, 'BoostPane');
+const RequirementsPane = lazyExport(configurationPanes, 'RequirementsPane');
+const ManifestPane = lazyExport(configurationPanes, 'ManifestPane');
+const LocalOverridePane = lazyExport(configurationPanes, 'LocalOverridePane');
+const HooksPane = lazyExport(configurationPanes, 'HooksPane');
+const SidecarsPane = lazyExport(configurationPanes, 'SidecarsPane');
+const ComponentsPane = lazyExport(configurationPanes, 'ComponentsPane');
+const WorktreePane = lazyExport(configurationPanes, 'WorktreePane');
+const DockerfilePane = lazyExport(configurationPanes, 'DockerfilePane');
+const containerPanes = () => import('@/components/project/sections/container.js');
+const ContainerPane = lazyExport(containerPanes, 'ContainerPane');
+const EditorPane = lazyExport(containerPanes, 'EditorPane');
+const TunnelPane = lazyExport(containerPanes, 'TunnelPane');
+const LanPane = lazyExport(containerPanes, 'LanPane');
+const OAuthPane = lazyExport(containerPanes, 'OAuthPane');
+const StripePane = lazyExport(containerPanes, 'StripePane');
+const jobsPanes = () => import('@/components/project/sections/jobs.js');
+const WorkersPane = lazyExport(jobsPanes, 'WorkersPane');
+const SchedulerPane = lazyExport(jobsPanes, 'SchedulerPane');
+const SupervisorPane = lazyExport(jobsPanes, 'SupervisorPane');
+const shellPanes = () => import('@/components/project/sections/shell.js');
+const TerminalPane = lazyExport(shellPanes, 'TerminalPane');
+const ReplPane = lazyExport(shellPanes, 'ReplPane');
+const logsPanes = () => import('@/components/project/sections/logs.js');
+const LogsPane = lazyExport(logsPanes, 'LogsPane');
+const debugPanes = () => import('@/components/project/sections/debug.js');
+const WhySlowPane = lazyExport(debugPanes, 'WhySlowPane');
+const DuskPane = lazyExport(debugPanes, 'DuskPane');
+const BisectPane = lazyExport(debugPanes, 'BisectPane');
+const XdebugPane = lazyExport(debugPanes, 'XdebugPane');
+const ProfilerPane = lazyExport(debugPanes, 'ProfilerPane');
+const SpxPane = lazyExport(debugPanes, 'SpxPane');
+const DumpsPane = lazyExport(debugPanes, 'DumpsPane');
+const ProvidersPane = lazyExport(debugPanes, 'ProvidersPane');
+const QueryLogPane = lazyExport(debugPanes, 'QueryLogPane');
+const TimelinePane = lazyExport(debugPanes, 'TimelinePane');
+const runtimePanes = () => import('@/components/project/sections/runtime.js');
+const OctanePane = lazyExport(runtimePanes, 'OctanePane');
+const DashboardsPane = lazyExport(runtimePanes, 'DashboardsPane');
+const DevServerPane = lazyExport(runtimePanes, 'DevServerPane');
+const PhpIniPane = lazyExport(runtimePanes, 'PhpIniPane');
+const PerfPane = lazyExport(runtimePanes, 'PerfPane');
+const SitePane = lazyExport(runtimePanes, 'SitePane');
+const releasePanes = () => import('@/components/project/sections/release.js');
+const ReleasePane = lazyExport(releasePanes, 'ReleasePane');
+const DevcontainerPane = lazyExport(releasePanes, 'DevcontainerPane');
+const agentPanes = () => import('@/components/project/sections/agent.js');
+const AgentPane = lazyExport(agentPanes, 'AgentPane');
 
 const props = defineProps({ name: { type: String, required: true } });
 
 const { t } = useI18n();
 const router = useRouter();
 const ops = useOperationsStore();
-const app = useAppStore();
 
-const project = ref(null);
-const details = ref(null);
+const error = ref(null);
+const loading = ref(true);
+
+/** The project, its container and its manifest text — see the composable. */
+const detail = useProjectDetail(toRef(props, 'name'), error);
+const { project, details, manifestText, manifestDirty, manifestSaving } = detail;
 
 // The snackbar below the page confirms a copy made in any of the panes — see
 // `useCopyTick`, which is shared for exactly this reason.
@@ -100,9 +129,6 @@ const {
   stop: stopStats,
 } = useContainerStats(t);
 
-const error = ref(null);
-const loading = ref(true);
-
 const showHostsFix = ref(false);
 const showSettings = ref(false);
 
@@ -113,55 +139,9 @@ useHostsPrompt((_domain, project) => {
   if (project === props.name) showHostsFix.value = true;
 });
 
-const manifestText = ref('');
-const manifestDirty = ref(false);
-const manifestSaving = ref(false);
-
-const SECTIONS = [
-  { key: 'indicator', icon: 'mdi-chart-line', label: 'projectDetail.indicator' },
-  // What the project *is*: its settings, the manifest they are written to, and
-  // the Dockerfile they produce. Three views of one subject that were three
-  // tabs, so seeing what a setting did meant leaving the page you set it on.
-  { key: 'configuration', icon: 'mdi-folder-cog', label: 'projectDetail.configuration' },
-  // What is running: the container's own facts and the addresses that reach
-  // it. About the process, not the project.
-  { key: 'container', icon: 'mdi-docker', label: 'projectDetail.container' },
-  // The processes beside the web container: the long-running workers and the
-  // jobs on a timer. They were panes at the bottom of Container, which is
-  // where a reader scrolled past them — and "did my job run?" is a question
-  // people arrive at the page already asking, not one they discover.
-  { key: 'jobs', icon: 'mdi-cog-sync-outline', label: 'projectDetail.jobs' },
-  // A shell, and the REPL under it. Its own entry because it is the one place
-  // on this page you go to *do* something rather than to read something, and
-  // it was at the bottom of a tab about the container. Opening the session is
-  // still a button: arriving somewhere is not the same act as asking for a
-  // shell, and one that opened itself would reopen itself on every visit.
-  { key: 'shell', icon: 'mdi-console', label: 'terminal.title' },
-  // A section rather than a dialog over the page: logs are something you read
-  // while looking at the rest, and a modal on top of a detail page hides the
-  // thing it is about.
-  { key: 'logs', icon: 'mdi-text-box-outline', label: 'logs.title' },
-  // Xdebug, its profiler and the dump catcher. The first two are one extension
-  // in two modes and were never two decisions; the third is where the output
-  // lands. PHP only.
-  { key: 'debug', icon: 'mdi-bug-outline', label: 'projectDetail.debug', php: true },
-  // Settings that reach the container through a compose overlay this app
-  // layers rather than through the manifest: php.ini for PHP, the dev server
-  // for Node. A project is one or the other, so the tab is whichever applies.
-  { key: 'runtime', icon: 'mdi-tune', label: 'projectDetail.runtime', runtime: true },
-  // The two artefacts here that leave the machine: an image to deploy, and a
-  // devcontainer to commit. Together rather than in two tabs — both answer
-  // "how does this project run somewhere that is not this laptop", and they
-  // differ only in whether the answer is a registry or a git tree.
-  { key: 'release', icon: 'mdi-package-variant-closed', label: 'release.title' },
-  // The files this app writes into the repository for an assistant. Its own
-  // entry rather than a pane inside Configuration, because those panes all
-  // describe what the project *is* and these two describe what something else
-  // is told about it — and because the rules are per project, so the project
-  // page is where somebody looking for them looks first.
-  { key: 'agent', icon: 'mdi-robot-outline', label: 'projectAgent.tab' },
-];
+/** The rail's sections, filtered by what this project's runtime has. */
 const section = ref('indicator');
+const sections = computed(() => sectionsFor(project.value?.runtime));
 
 /**
  * Has the shell tab ever been opened on this page?
@@ -174,26 +154,6 @@ const section = ref('indicator');
 const shellVisited = ref(false);
 watch(section, (key) => {
   if (key === 'shell') shellVisited.value = true;
-});
-
-/**
- * The panes this project actually has.
- *
- * Xdebug is a PHP extension, so a node project has nothing to switch on.
- * Showing the pane and explaining that inside it would be an entry in the rail
- * whose only content is a reason it does not apply — the navigation itself
- * should carry that.
- */
-const sections = computed(() => {
-  const runtime = project.value?.runtime;
-  return SECTIONS.filter(
-    (s) =>
-      (!s.php || runtime === 'php') &&
-      (!s.node || runtime === 'node') &&
-      // The runtime pane holds php.ini or the dev server; a Go project has
-      // neither, and an empty tab is a promise the page cannot keep.
-      (!s.runtime || runtime === 'php' || runtime === 'node')
-  );
 });
 
 /**
@@ -218,96 +178,65 @@ const railOnly = useIconRail();
 
 const running = computed(() => !!project.value?.running);
 
-/** Both URLs are shown; Traefik serves the project on HTTPS and redirects HTTP. */
-const httpsUrl = computed(() => (project.value?.domain ? `https://${project.value.domain}` : null));
-
-async function saveManifest() {
-  error.value = null;
-  manifestSaving.value = true;
-  try {
-    await api.projectManifestWrite(props.name, JSON.parse(manifestText.value));
-    manifestDirty.value = false;
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    manifestSaving.value = false;
-  }
-}
-
-/** Open the project folder in the user's editor. */
-async function openInEditor() {
-  error.value = null;
-  try {
-    await api.openInEditor(project.value.path);
-  } catch (e) {
-    error.value = e;
-  }
-}
+const projectActions = useProjectActions(error);
+const verbs = useProjectVerbs();
+const openExternalTerminal = () => projectActions.openTerminal(project.value);
+const openInEditor = detail.openInEditor;
+const openProjectFolder = detail.openFolder;
+const saveManifest = () => detail.saveManifest(load);
 
 /**
- * Hand the container off to the user's own terminal application. The HTTP
- * version of this returned 400 unconditionally in the shipped container
- * configuration — it could never succeed.
+ * Run one operation against this project.
+ *
+ * The `load()` here is deliberately **not** the reload that matters. Every one
+ * of these commands returns an operation id as soon as the work starts — that
+ * is what the operation console is for — so this `await` resolves while docker
+ * is still building or recreating, and reading the project at that moment reads
+ * the state that is about to change. It is kept because it clears the buttons
+ * and picks up whatever is already true; the watcher below is what re-reads
+ * once the work has actually finished.
  */
-/** The project directory in the system's own file manager. */
-async function openProjectFolder() {
-  error.value = null;
-  try {
-    await api.openFolder(project.value.path);
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-async function openExternalTerminal() {
-  error.value = null;
-  try {
-    await api.terminalOpenExternal({ kind: 'container', name: project.value.containerName });
-  } catch (e) {
-    error.value = e;
-  }
-}
+const act = (fn) => projectActions.act(props.name, fn, { after: load });
 
 /** Rebuild and start through compose — the right action after a manifest edit. */
-async function bringUp() {
-  await act(() => api.composeUpProject(props.name));
-}
+const bringUp = () => act(verbs.composeUp);
 
-/**
- * Bring up the services this project declares, after they were switched on.
- *
- * `custom` with the declared ids rather than the `services` profile, which
- * would start everything the workspace has enabled. A project asked for its
- * own list and starting somebody else's Kafka alongside it is not what the
- * button said.
- *
- * Regenerate first for the reason `applyManifest` gives: the compose files were
- * rendered from a `.env` that did not have these services in it, so bringing
- * them up without regenerating starts nothing and reports success.
- */
+/** The services this project declares, after they were switched on. */
 async function startRequired(services) {
   if (!services.length) return;
-  await act(async () => {
-    await api.generateRun('all');
-    await api.composeUp('custom', services);
-  });
+  await act(detail.startRequired(services));
 }
 
+/** Make the running project match the manifest: regenerate, then rebuild. */
+const applyManifest = () => act(detail.applyManifest);
+
 /**
- * Make the running project match the manifest: regenerate, then rebuild.
+ * Put the overlay's settings into the running container.
  *
- * Both, in that order. `compose up --build` on its own rebuilds from the
- * Dockerfile already on disk, and that file was rendered from the manifest as
- * it read before the edit — so skipping the generate step produces a build that
- * succeeds and changes nothing, which is worse than one that fails.
+ * **Not a restart**, and the difference is the whole bug. `project_restart`
+ * calls Docker's `restart`, which restarts the process inside the container it
+ * already has — and a container's environment and mounts are fixed when it is
+ * *created*. So the "restart the project to apply them" that both the profiler
+ * and the dumps panes have been telling people to do could never work: the
+ * warning stayed up, `dd()` kept rendering into the response, and the profile
+ * list stayed at zero, no matter how many times it was clicked.
+ *
+ * `compose up -d` is the operation that can: compose compares each service
+ * against its definition and recreates the ones whose definition changed, which
+ * after an overlay is written is exactly this project.
  */
-async function applyManifest() {
-  await act(async () => {
-    await api.generateRun('projects');
-    await api.composeUpProject(props.name);
-  });
-}
+const applyToContainer = () => act(verbs.composeUp);
+
+/** Focus: stop every service instance this project does not declare. */
+const focus = useProjectFocus(toRef(props, 'name'), { error, onApplied: () => load() });
+
+/** The commands the project's own files imply, in the header's menu. */
+const {
+  commands: quickCommands,
+  busy: quickCommandBusy,
+  load: loadQuickCommands,
+  run: runQuickCommand,
+} = useQuickCommands(toRef(props, 'name'), error);
 
 // Navigating from a PHP project's Xdebug pane straight to a node project keeps
 // the component and the selected section, which would leave the page on a pane
@@ -341,71 +270,6 @@ watch(section, () =>
 );
 
 /**
- * Run one operation against this project.
- *
- * The `load()` here is deliberately **not** the reload that matters. Every one
- * of these commands returns an operation id as soon as the work starts — that
- * is what the operation console is for — so this `await` resolves while docker
- * is still building or recreating, and reading the project at that moment reads
- * the state that is about to change. It is kept because it clears the buttons
- * and picks up whatever is already true; the watcher below is what re-reads
- * once the work has actually finished.
- */
-/**
- * Focus: stop every service instance this project does not declare.
- *
- * Two steps rather than one button, and the reason is on the Rust side too —
- * the plan is a list somebody has to be able to read before pressing anything.
- * A project that declares nothing declares *nothing*, not "nothing needed", and
- * on that project the honest answer is a refusal with the field named.
- *
- * The plan is fetched fresh each time the dialog opens and made again by
- * `focus_apply` on the other side; this copy is what to show, never what to act
- * on.
- */
-const focusPlan = ref(null);
-const focusOpen = ref(false);
-const focusBusy = ref(false);
-
-async function openFocus() {
-  error.value = null;
-  focusPlan.value = null;
-  focusOpen.value = true;
-  try {
-    focusPlan.value = await api.focusPlan(props.name);
-  } catch (e) {
-    error.value = e;
-    focusOpen.value = false;
-  }
-}
-
-async function applyFocus() {
-  focusBusy.value = true;
-  try {
-    await api.focusApply(props.name);
-    focusOpen.value = false;
-    await load();
-  } catch (e) {
-    error.value = e;
-    focusOpen.value = false;
-  } finally {
-    focusBusy.value = false;
-  }
-}
-
-async function act(fn) {
-  error.value = null;
-  ops.markBusy(props.name, true);
-  try {
-    await fn(props.name);
-    await load();
-  } catch (e) {
-    error.value = e;
-    ops.markBusy(props.name, false);
-  }
-}
-
-/**
  * Re-read when the operation ends, which is a different moment from when the
  * call returned.
  *
@@ -420,24 +284,12 @@ watch(
   }
 );
 
-/**
- * Read the manifest fresh rather than trusting the list payload: the file may
- * have changed on disk since the inventory was loaded — and the Xdebug pane
- * rewrites it, which is what it reports as `changed`.
- */
-async function reloadManifest() {
-  try {
-    manifestText.value = await api.projectManifestText(props.name);
-    manifestDirty.value = false;
-  } catch {
-    manifestText.value = '';
-  }
-}
+const reloadManifest = detail.reloadManifest;
 
 async function load() {
   error.value = null;
   try {
-    project.value = await api.projectGet(props.name);
+    await detail.read();
   } catch (e) {
     error.value = e;
     loading.value = false;
@@ -458,15 +310,7 @@ async function load() {
   await loadXdebugBadge(project.value.runtime);
 
   const container = project.value.containerName;
-
-  // A container that was never built has no inspect data; that is a state to
-  // render, not an error to shout about.
-  try {
-    details.value = await api.containerInspect(container);
-  } catch (e) {
-    details.value = null;
-    if (e.code && e.code !== 'NOT_FOUND') error.value = e;
-  }
+  await detail.inspect(container);
 
   // Best effort: a project with no recorded history is the ordinary first
   // visit, not a failure worth reporting on the page.
@@ -475,68 +319,6 @@ async function load() {
 
   loading.value = false;
   startStats(project.value?.containerName, running.value);
-}
-
-/**
- * A deployable image, built from the one this project already runs.
- *
- * Reviewed before it is built, like the hosts file and the certificate — a
- * production image is the one thing here that leaves the machine. And verified
- * after: the built image is run and asked whether it leaked an `.env`, because
- * that guarantee is easy to state in a Dockerfile and quietly wrong in the
- * result.
- */
-/**
- * Put the overlay's settings into the running container.
- *
- * **Not a restart**, and the difference is the whole bug. `project_restart`
- * calls Docker's `restart`, which restarts the process inside the container it
- * already has — and a container's environment and mounts are fixed when it is
- * *created*. So the "restart the project to apply them" that both the profiler
- * and the dumps panes have been telling people to do could never work: the
- * warning stayed up, `dd()` kept rendering into the response, and the profile
- * list stayed at zero, no matter how many times it was clicked.
- *
- * `compose up -d` is the operation that can: compose compares each service
- * against its definition and recreates the ones whose definition changed, which
- * after an overlay is written is exactly this project.
- */
-async function applyToContainer() {
-  await act(api.composeUpProject);
-}
-
-/**
- * The commands you run in this project every day.
- *
- * Only the id crosses the boundary; the argv is built on the Rust side from a
- * fixed catalog, so nothing here can name a program to execute.
- *
- * Interactive commands open the user's own terminal and resolve to null —
- * there is nothing to stream, and an in-app REPL beside the terminal they have
- * already configured would be the worse of the two.
- */
-const quickCommands = ref([]);
-const quickCommandBusy = ref('');
-
-async function loadQuickCommands() {
-  try {
-    quickCommands.value = asList(await api.quickCommands(props.name));
-  } catch {
-    // A project with none of the marker files is the common case, not a fault.
-    quickCommands.value = [];
-  }
-}
-
-async function runQuickCommand(command) {
-  quickCommandBusy.value = command.id;
-  error.value = null;
-  try {
-    await api.quickCommandRun(props.name, command.id);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    quickCommandBusy.value = '';
-  }
 }
 
 watch(() => props.name, load);
@@ -564,325 +346,21 @@ onUnmounted(() => {
       </v-btn>
     </template>
 
-    <v-toolbar v-if="project" class="detail-toolbar">
-      <v-toolbar-title class="text-h6 font-weight-bold">{{ project.name }}</v-toolbar-title>
-
-      <v-chip
-        size="large"
-        variant="tonal"
-        :color="running ? 'success' : 'grey'"
-        :prepend-icon="running ? 'mdi-check-circle' : 'mdi-stop-circle'"
-        class="mr-2"
-      >
-        {{ running ? t('projects.running') : t('projects.stopped') }}
-      </v-chip>
-
-      <!-- Only when the domain resolves; otherwise the browser shows an error
-           page and the user has no idea why. -->
-      <v-btn
-        v-if="httpsUrl && running && project.domainConfigured"
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        color="primary"
-        class="mr-2"
-        :aria-label="t('projectsView.colOpen')"
-        @click="api.openInBrowser(httpsUrl)"
-      >
-        <v-icon>mdi-open-in-new</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('projectsView.colOpen') }}</v-tooltip>
-      </v-btn>
-      <v-btn
-        v-if="running"
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        color="info"
-        class="mr-2"
-        :aria-label="t('detail.externalTerminal')"
-        @click="openExternalTerminal"
-      >
-        <v-icon>mdi-application-export</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{
-          t('detail.externalTerminal')
-        }}</v-tooltip>
-      </v-btn>
-      <!-- The commands the project's own files imply — artisan, composer,
-           npm — in the bar rather than in a pane you had to navigate to. They
-           are things you run while looking at the project, not things you go
-           somewhere to read about. -->
-      <v-menu location="bottom end">
-        <template #activator="{ props: menu }">
-          <v-btn
-            v-bind="menu"
-            icon
-            variant="tonal"
-            size="small"
-            elevation="0"
-            class="mr-2"
-            :loading="!!quickCommandBusy"
-            :aria-label="t('quickCmd.title')"
-          >
-            <v-icon>mdi-console-line</v-icon>
-            <v-tooltip activator="parent" location="bottom">{{ t('quickCmd.title') }}</v-tooltip>
-          </v-btn>
-        </template>
-
-        <v-list density="compact" class="cmd-menu">
-          <v-list-subheader>{{ t('quickCmd.title') }}</v-list-subheader>
-          <div class="px-4 pb-2 text-caption text-medium-emphasis">
-            {{ t('quickCmd.explain') }}
-          </div>
-
-          <!-- They exec into the container, so there has to be one. Said here
-               rather than left to a disabled item with no reason on it. -->
-          <v-list-item v-if="!running" :subtitle="t('quickCmd.needsRunning')" />
-
-          <!-- The button stays even with nothing to offer: hiding it would
-               leave someone expecting artisan with no button and no reason. -->
-          <v-list-item v-else-if="!quickCommands.length" :subtitle="t('quickCmd.none')" />
-
-          <!-- A rule where the source file changes: artisan, then composer,
-               then npm. The catalog already returns them in that order, so the
-               break is where one tool's commands end rather than a grouping
-               invented here. -->
-          <template v-for="(command, i) in quickCommands" :key="command.id">
-            <v-divider v-if="i && command.because !== quickCommands[i - 1].because" class="my-1" />
-
-            <!-- The project's own rows need the project up; a package's row
-                 needs its own instance up, which this page does not know about
-                 — so it is not disabled here and the backend refuses by name
-                 instead. Disabling it on the project's state would grey out a
-                 working button for a reason that is not true. -->
-            <v-list-item
-              :disabled="(!running && !command.instance) || !!quickCommandBusy"
-              @click="runQuickCommand(command)"
-            >
-              <template #prepend>
-                <v-icon
-                  size="small"
-                  :icon="command.interactive ? 'mdi-console' : 'mdi-play'"
-                  class="mr-2"
-                />
-              </template>
-              <v-list-item-title class="mono">{{ command.display }}</v-list-item-title>
-              <!-- A package's sentence is the package author's, in the language
-                   they wrote it — `lang=""` for the same reason a package
-                   description carries one. Everything else here is this
-                   application's own text and is translated. -->
-              <v-list-item-subtitle :lang="command.foreignAbout ? '' : undefined">
-                {{ quickCommandAbout(command) }}
-              </v-list-item-subtitle>
-              <v-list-item-subtitle class="text-disabled">
-                {{ t('quickCmd.because', { file: command.because }) }}
-              </v-list-item-subtitle>
-              <template #append>
-                <!-- Where the row came from, said rather than implied.
-                   A command out of the repository somebody cloned is a
-                   different kind of thing from one this application shipped,
-                   and the person deciding whether to press it is entitled to
-                   know which they are looking at. -->
-                <v-chip
-                  v-if="command.declared"
-                  size="x-small"
-                  variant="tonal"
-                  color="info"
-                  class="mr-2"
-                >
-                  {{ t('quickCmd.declared') }}
-                </v-chip>
-                <!-- Where it runs, and it is not this project. A package's
-                     command runs inside that service instance's own container,
-                     so "this does not touch your project" is exactly the kind
-                     of thing somebody about to press it should be told. -->
-                <v-chip
-                  v-if="command.instance"
-                  size="x-small"
-                  variant="tonal"
-                  color="secondary"
-                  class="mr-2"
-                >
-                  {{ t('quickCmd.inInstance', { instance: command.instance }) }}
-                </v-chip>
-                <!-- Said on the row, not discovered by pressing it: one of these
-                   opens a terminal window and the other prints into the
-                   console below, and they look identical otherwise. -->
-                <v-chip v-if="command.interactive" size="x-small" variant="tonal">
-                  {{ t('quickCmd.opensTerminal') }}
-                </v-chip>
-                <v-progress-circular
-                  v-else-if="quickCommandBusy === command.id"
-                  size="14"
-                  width="2"
-                  indeterminate
-                />
-              </template>
-            </v-list-item>
-          </template>
-        </v-list>
-      </v-menu>
-
-      <v-btn
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        class="mr-2"
-        :aria-label="t('detail.openInEditor')"
-        @click="openInEditor"
-      >
-        <v-icon>mdi-code-tags</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('detail.openInEditor') }}</v-tooltip>
-      </v-btn>
-
-      <!-- The folder icon now means the folder. It read as "open in editor"
-           before, which is a different application and a different intention:
-           one is where you write the code, the other is where you look at what
-           is on disk beside it. -->
-      <v-btn
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        class="mr-2"
-        :aria-label="t('detail.openFolder')"
-        @click="openProjectFolder"
-      >
-        <v-icon>mdi-folder-open</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('detail.openFolder') }}</v-tooltip>
-      </v-btn>
-      <!-- The most-wanted verb on a laptop, and the one no competitor in this
-           category can offer: `services` in stackvo.json declares what this
-           project needs, so "stop the rest" is arithmetic rather than a guess.
-           Beside stop rather than in the quick-commands menu — that menu runs
-           things inside this container, and this one acts on the stack. -->
-      <v-btn
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        class="mr-2"
-        :aria-label="t('focus.action')"
-        :disabled="!app.engineUp"
-        @click="openFocus"
-      >
-        <v-icon>mdi-target</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('focus.action') }}</v-tooltip>
-      </v-btn>
-      <v-btn
-        v-if="running"
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        class="mr-2"
-        :aria-label="t('actions.stop')"
-        :loading="ops.isBusy(name)"
-        @click="act(api.projectStop)"
-      >
-        <v-icon>mdi-stop</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('actions.stop') }}</v-tooltip>
-      </v-btn>
-      <v-btn
-        v-else-if="project.built"
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        color="success"
-        class="mr-2"
-        :aria-label="t('actions.start')"
-        :disabled="!app.engineUp"
-        :loading="ops.isBusy(name)"
-        @click="act(api.projectStart)"
-      >
-        <v-icon>mdi-play</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('actions.start') }}</v-tooltip>
-      </v-btn>
-      <!-- Always here, not only while the project is unbuilt.
-           It was the `v-else` of stop/start, so it vanished the moment there
-           was an image — and that is the moment it starts mattering, because
-           the Dockerfile is what changes when the PHP version, an extension or
-           a tool does. The only way to rebuild was to stop the project first,
-           which is a step nothing on screen asked for.
-
-           One command, three acts: regenerate, build the image, recreate the
-           container. Restart shares none of them, and the badge on the Projects
-           table used to do only the first. -->
-      <!-- `icon` as a flag with the glyph as a child, not `icon="mdi-…"`.
-           The prop form is only read when the default slot is empty, and this
-           button has to carry a tooltip in that slot — so the prop form drew a
-           button with nothing in it. Every other control in this bar is written
-           this way for the same reason. -->
-      <v-btn
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        color="info"
-        class="mr-2"
-        :aria-label="project.built ? t('actions.rebuild') : t('actions.build')"
-        :disabled="!app.engineUp || !project.manifestValid"
-        :loading="ops.isBusy(name)"
-        @click="act((n) => api.projectBuild(n))"
-      >
-        <v-icon>mdi-hammer-wrench</v-icon>
-        <v-tooltip activator="parent" location="bottom">
-          {{ project.built ? t('detail.rebuildHint') : t('actions.build') }}
-        </v-tooltip>
-      </v-btn>
-      <v-btn
-        v-if="running"
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        color="warning"
-        class="mr-2"
-        :aria-label="t('actions.restart')"
-        :loading="ops.isBusy(name)"
-        @click="act(api.projectRestart)"
-      >
-        <v-icon>mdi-restart</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('actions.restart') }}</v-tooltip>
-      </v-btn>
-      <!-- The one button in this bar that had no tooltip, and the one where a
-           misread glyph costs the most. `icon` moves to the flag form with the
-           glyph in the slot: the prop form is read only while the default slot
-           is empty, and a tooltip is slot content. -->
-      <v-btn
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        color="error"
-        :aria-label="t('projectsView.colDelete')"
-        @click="act((n) => api.projectDelete(n, false))"
-      >
-        <v-icon>mdi-delete</v-icon>
-        <v-tooltip activator="parent" location="bottom">
-          {{ t('projectsView.colDelete') }}
-        </v-tooltip>
-      </v-btn>
-
-      <v-divider vertical class="mx-3 my-3" />
-
-      <v-btn
-        icon
-        variant="tonal"
-        size="small"
-        elevation="0"
-        class="mr-3"
-        :aria-label="t('app.refresh')"
-        :loading="loading"
-        @click="load"
-      >
-        <v-icon>mdi-refresh</v-icon>
-        <v-tooltip activator="parent" location="bottom">{{ t('app.refresh') }}</v-tooltip>
-      </v-btn>
-    </v-toolbar>
+    <ProjectHeader
+      v-if="project"
+      :project="project"
+      :name="name"
+      :loading="loading"
+      :quick-commands="quickCommands"
+      :quick-command-busy="quickCommandBusy"
+      @terminal="openExternalTerminal"
+      @run-command="runQuickCommand"
+      @editor="openInEditor"
+      @folder="openProjectFolder"
+      @focus="focus.show"
+      @act="(verb) => act(verbs[verb])"
+      @refresh="load"
+    />
 
     <div class="detail-body">
       <div
@@ -1281,105 +759,16 @@ onUnmounted(() => {
     <!-- The plan, before anything stops. The same shape MigrationGate uses and
          for the same reason: a change that showed its list first is one
          somebody can decline. -->
-    <v-dialog v-model="focusOpen" max-width="560">
-      <v-card>
-        <v-card-title class="text-h6">{{ t('focus.title') }}</v-card-title>
-        <v-card-text>
-          <v-progress-circular v-if="!focusPlan" indeterminate size="24" />
-
-          <template v-else>
-            <!-- The refusal, said with the field named. Acting on an empty
-                 `services` list would stop the whole workspace on the strength
-                 of something nobody filled in. -->
-            <v-alert
-              v-if="focusPlan.declaresNothing"
-              type="warning"
-              variant="tonal"
-              density="compact"
-            >
-              {{ t('focus.declaresNothing') }}
-            </v-alert>
-
-            <!-- Already focused is a real state and reads as one. -->
-            <v-alert
-              v-else-if="!focusPlan.stop.length"
-              type="info"
-              variant="tonal"
-              density="compact"
-            >
-              {{ t('focus.nothingToStop') }}
-            </v-alert>
-
-            <template v-else>
-              <p class="text-body-2 mb-2">
-                {{ t('focus.willStop', { count: focusPlan.stop.length }) }}
-              </p>
-              <v-chip
-                v-for="verdict in focusPlan.stop"
-                :key="verdict.id"
-                size="small"
-                class="mr-1 mb-1"
-                color="warning"
-                variant="tonal"
-              >
-                {{ verdict.id }}
-              </v-chip>
-
-              <p class="text-body-2 mt-4 mb-2">{{ t('focus.willKeep') }}</p>
-              <!-- The reason is on the chip, because "your project asks for
-                   this" and "something your project asks for needs this" are
-                   different sentences and the second is the surprising one. -->
-              <v-chip
-                v-for="verdict in focusPlan.keep"
-                :key="verdict.id"
-                size="small"
-                class="mr-1 mb-1"
-                variant="tonal"
-                :color="verdict.reason === 'declared' ? 'success' : undefined"
-              >
-                {{ verdict.id }}
-                <span v-if="verdict.reason === 'dependency'" class="ml-1 text-caption">
-                  · {{ t('focus.becauseDependency') }}
-                </span>
-              </v-chip>
-            </template>
-          </template>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="focusOpen = false">{{ t('app.cancel') }}</v-btn>
-          <v-btn
-            v-if="focusPlan && !focusPlan.declaresNothing && focusPlan.stop.length"
-            color="primary"
-            variant="flat"
-            :loading="focusBusy"
-            @click="applyFocus"
-          >
-            {{ t('focus.apply') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <ProjectFocusDialog
+      v-model="focus.open.value"
+      :plan="focus.plan.value"
+      :busy="focus.busy.value"
+      @apply="focus.apply"
+    />
   </PageLayout>
 </template>
 
 <style scoped>
-/* A menu, not a page. Its width was whatever the longest description came to,
-   which put a 1000px panel over the window; the text wraps inside a fixed
-   width instead. */
-.cmd-menu {
-  width: 340px;
-}
-
-.cmd-menu :deep(.v-list-item-subtitle) {
-  white-space: normal;
-  line-height: 1.35;
-}
-
-.detail-toolbar {
-  flex: 0 0 auto;
-}
-
 .detail-body {
   flex: 1 1 auto;
   min-height: 0;

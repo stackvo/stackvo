@@ -820,8 +820,8 @@ pub fn parse_from(
 
         let argv = match argv_of(exec) {
             Ok(argv) => argv,
-            Err(message) => {
-                problems.push(bad(message));
+            Err(e) => {
+                problems.push(bad(e.message));
                 continue;
             }
         };
@@ -861,33 +861,37 @@ fn is_safe_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// A `quick` entry in stackvo.json that cannot be read.
+fn malformed(message: &str) -> crate::error::Error {
+    crate::error::Error::new(crate::error::Code::InvalidManifest, message)
+}
+
 /// An argv array, or why it is not one.
 ///
 /// A string is refused rather than split on spaces. Splitting is how
 /// `["sh", "-c", "a && b"]` becomes four arguments and how a path with a space
 /// in it becomes two — and the whole of this module's security model is that a
 /// command is an array nobody re-parses.
-fn argv_of(value: &serde_json::Value) -> std::result::Result<Vec<String>, String> {
+fn argv_of(value: &serde_json::Value) -> Result<Vec<String>> {
     let Some(list) = value.as_array() else {
-        return Err(
+        return Err(malformed(
             "`exec` is an argv array — [\"php\", \"artisan\", \"app:reindex\"] — never a \
-             command string, because nothing here spawns a shell to re-split one"
-                .into(),
-        );
+             command string, because nothing here spawns a shell to re-split one",
+        ));
     };
     if list.is_empty() {
-        return Err("`exec` needs at least the program to run".into());
+        return Err(malformed("`exec` needs at least the program to run"));
     }
     if list.len() > 32 {
-        return Err("`exec` takes at most 32 arguments".into());
+        return Err(malformed("`exec` takes at most 32 arguments"));
     }
 
     let mut argv = Vec::with_capacity(list.len());
     for item in list {
         match item.as_str() {
             Some(text) if !text.is_empty() => argv.push(text.to_string()),
-            Some(_) => return Err("an argument cannot be empty".into()),
-            None => return Err("every argument is a string".into()),
+            Some(_) => return Err(malformed("an argument cannot be empty")),
+            None => return Err(malformed("every argument is a string")),
         }
     }
     Ok(argv)

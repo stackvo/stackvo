@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useHostsEdit } from '@/composables/useHostsEdit';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
 const props = defineProps({
@@ -13,9 +13,8 @@ const emit = defineEmits(['update:modelValue', 'applied']);
 
 const { t } = useI18n();
 
-const plan = ref(null);
-const error = ref(null);
-const applying = ref(false);
+const hosts = useHostsEdit();
+const { plan, error, applying } = hosts;
 
 /**
  * A line-level diff of the previewed file against the current one.
@@ -33,28 +32,12 @@ const diff = computed(() => {
     .map((line) => ({ line, added: line.trim() !== '' && !before.has(line) }));
 });
 
-async function load() {
-  error.value = null;
-  plan.value = null;
-  try {
-    plan.value = await api.hostsPlan(props.add, []);
-  } catch (e) {
-    error.value = e;
-  }
-}
+const load = () => hosts.load(props.add);
 
 async function apply() {
-  applying.value = true;
-  error.value = null;
-  try {
-    await api.hostsApply(props.add, []);
-    emit('applied');
-    emit('update:modelValue', false);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    applying.value = false;
-  }
+  if (!(await hosts.apply(props.add))) return;
+  emit('applied');
+  emit('update:modelValue', false);
 }
 
 /**

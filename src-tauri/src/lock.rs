@@ -305,8 +305,7 @@ pub fn write(project_dir: &Path, lock: &Lock) -> crate::error::Result<PathBuf> {
         )
     })?;
     text.push('\n');
-    std::fs::write(&file, text)
-        .map_err(|e| crate::error::Error::io(format!("writing {}", file.display()), e))?;
+    crate::atomic::write(&file, &text)?;
     Ok(file)
 }
 

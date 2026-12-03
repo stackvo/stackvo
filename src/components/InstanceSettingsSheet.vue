@@ -5,8 +5,9 @@ import { useI18n } from 'vue-i18n';
 // a value, and `VCombobox` as a bare identifier in a template resolves to
 // nothing the plugin has been asked to provide.
 import { VCombobox, VTextField } from 'vuetify/components';
-import { api, asList } from '@/lib/ipc';
+import { useInstanceConfig } from '@/composables/useInstanceConfig';
 import { settingLabel } from '@/lib/manifest';
+import { confirm } from '@/lib/confirm';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import SideSheet from '@/components/SideSheet.vue';
 
@@ -235,15 +236,13 @@ const firstBootEdits = computed(() =>
  */
 async function close() {
   if (dirty.value) {
-    const { confirm } = await import('@tauri-apps/plugin-dialog');
-    const ok = await confirm(t('instanceSettings.discardBody'), {
-      title: t('instanceSettings.discardTitle'),
-      kind: 'warning',
-    });
+    const ok = await confirm(t('instanceSettings.discardBody'), t('instanceSettings.discardTitle'));
     if (!ok) return;
   }
   open.value = false;
 }
+
+const config = useInstanceConfig();
 
 async function toggleReveal(row) {
   error.value = null;
@@ -257,7 +256,7 @@ async function toggleReveal(row) {
   }
   try {
     if (secrets.value[row.key] === undefined) {
-      secrets.value[row.key] = await api.instanceReveal(props.instance.id, row.key);
+      secrets.value[row.key] = await config.reveal(props.instance.id, row.key);
     }
     shown.value = new Set(shown.value).add(row.key);
   } catch (e) {
@@ -274,7 +273,7 @@ async function load() {
   secrets.value = {};
   shown.value = new Set();
   try {
-    settings.value = asList(await api.instanceSettings(props.instance.id));
+    settings.value = await config.settings(props.instance.id);
   } catch (e) {
     error.value = e;
     settings.value = [];
@@ -292,7 +291,7 @@ async function apply() {
     const movedPorts = Object.fromEntries(
       Object.entries(portEdits.value).map(([handle, port]) => [handle, Number(port)])
     );
-    await api.instanceApplySettings(
+    await config.apply(
       props.instance.id,
       { ...edits.value },
       Object.keys(movedPorts).length ? movedPorts : null

@@ -378,7 +378,7 @@ pub fn build_argv(context: &Path, dockerfile: &Path, tag: &str) -> Vec<String> {
 
 /// Run the finished image and ask it what it contains.
 pub async fn verify(tag: &str, runtime: &str) -> Result<Verification> {
-    let output = tokio::process::Command::new("docker")
+    let output = crate::engine::docker_command()
         .args(["run", "--rm", "--entrypoint", "sh", tag, "-c"])
         .arg(verify_script(app_path(runtime)))
         .output()
@@ -400,7 +400,7 @@ pub async fn verify(tag: &str, runtime: &str) -> Result<Verification> {
 
 /// Write the image out as a tarball.
 pub async fn save(tag: &str, path: &Path) -> Result<u64> {
-    let output = tokio::process::Command::new("docker")
+    let output = crate::engine::docker_command()
         .args(["save", "-o"])
         .arg(path)
         .arg(tag)
@@ -444,7 +444,7 @@ pub async fn load(path: &Path) -> Result<Vec<String>> {
         ));
     }
 
-    let output = tokio::process::Command::new("docker")
+    let output = crate::engine::docker_command()
         .args(["load", "-i"])
         .arg(path)
         .output()
@@ -595,7 +595,7 @@ pub fn push_plan(tag: &str, verification: Option<&Verification>) -> PushPlan {
 /// pointer to a helper that does; this looks for the host as a key and answers
 /// yes, no, or "could not tell".
 fn authenticated(registry: &str) -> Option<bool> {
-    let path = dirs::home_dir()?.join(".docker").join("config.json");
+    let path = crate::appdir::home()?.join(".docker").join("config.json");
     let text = std::fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
 

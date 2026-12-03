@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
 import { api } from '@/lib/ipc';
+import { useCopyTick } from '@/composables/useCopyTick';
 
 /**
  * A Node project's dev server: whether the container runs it, under which
@@ -17,7 +18,8 @@ export function useDevServer(name) {
   const command = ref('');
   const error = ref(null);
   const busy = ref(false);
-  const copied = ref(false);
+  const tick = useCopyTick();
+  const copied = computed(() => tick.copied.value === 'devserver-snippet');
 
   /**
    * On, mounted, and the project's own config still rejects the domain — the
@@ -59,17 +61,8 @@ export function useDevServer(name) {
   }
 
   /** The copy tick, cleared on its own. Returns false when there is no clipboard. */
-  async function copySnippet(reset = 1500) {
-    try {
-      await navigator.clipboard.writeText(status.value.snippet);
-      copied.value = true;
-      setTimeout(() => (copied.value = false), reset);
-      return true;
-    } catch {
-      // No clipboard — headless, or permission refused. The snippet is on
-      // screen and selectable, so this is a missing convenience, not a failure.
-      return false;
-    }
+  function copySnippet() {
+    return tick.copy(status.value.snippet, 'devserver-snippet');
   }
 
   return { status, command, busy, copied, error, blocked, load, toggle, copySnippet };

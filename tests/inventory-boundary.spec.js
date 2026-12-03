@@ -22,23 +22,7 @@ import { setActivePinia, createPinia } from 'pinia';
  */
 
 const replies = {};
-vi.mock('@/lib/ipc', () => ({
-  // The real guard, not a stub — see views-render.spec.js.
-  asList: (value) => (Array.isArray(value) ? value : []),
-  // A function reply is invoked, so a test can make the call reject rather than
-  // resolve; anything else is handed back as-is. Storing a rejected promise in
-  // the table instead would fire an unhandled rejection before the test that
-  // wants it ever runs.
-  api: new Proxy(
-    {},
-    {
-      get: (_t, name) => () => {
-        const reply = replies[name];
-        return typeof reply === 'function' ? reply() : Promise.resolve(reply);
-      },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpcReplies(replies));
 
 const { useInventoryStore } = await import('@/stores/inventory');
 
@@ -141,5 +125,49 @@ describe('the inventory store against a boundary that misbehaves', () => {
     expect(store.projects).toEqual([]);
     expect(store.projectsError).toBe(boom);
     expect(store.loadingProjects).toBe(false);
+  });
+});
+
+/**
+ * Several refresh events in one burst each ask for the list, and the answers
+ * need not come back in the order they were asked.
+ */
+describe('overlapping reloads', () => {
+  it('keeps the newest answer when an older one lands last', async () => {
+    const answers = [];
+    replies.projectsList = () => new Promise((resolve) => answers.push(resolve));
+    const store = useInventoryStore();
+
+    const older = store.loadProjects();
+    const newer = store.loadProjects();
+
+    answers[1]([{ name: 'new', manifestValid: true }]);
+    await newer;
+    expect(store.loadingProjects).toBe(false);
+
+    answers[0]([{ name: 'old', manifestValid: true }]);
+    await older;
+
+    expect(
+      store.projects.map((p) => p.name),
+      'a stale list overwrote a newer one'
+    ).toEqual(['new']);
+    expect(store.loadingProjects).toBe(false);
+  });
+
+  it('stays loading until the newest call settles', async () => {
+    const answers = [];
+    replies.servicesList = () => new Promise((resolve) => answers.push(resolve));
+    const store = useInventoryStore();
+
+    const older = store.loadServices();
+    const newer = store.loadServices();
+    answers[0]([]);
+    await older;
+    expect(store.loadingServices).toBe(true);
+
+    answers[1]([]);
+    await newer;
+    expect(store.loadingServices).toBe(false);
   });
 });

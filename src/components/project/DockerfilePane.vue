@@ -136,3 +136,41 @@ watch(
     </div>
   </CollapsiblePane>
 </template>
+
+<style scoped>
+/* This pane's own: the generated file as numbered lines. They lived in
+   `project-panes.css` while nothing else used them. */
+.dockerfile {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  border-radius: var(--app-radius);
+  background: rgba(var(--v-border-color), 0.06);
+  padding: 8px 0;
+  overflow-x: auto;
+}
+
+.df-line {
+  display: flex;
+  gap: 12px;
+  padding: 0 12px;
+}
+
+.df-line:hover {
+  background: rgba(var(--v-border-color), 0.06);
+}
+
+/* Right-aligned in a fixed gutter so the numbers form a column rather than a
+   ragged edge, and unselectable so copying the file does not copy them. */
+.df-no {
+  flex: 0 0 32px;
+  text-align: end;
+  opacity: 0.38;
+  user-select: none;
+}
+
+.df-code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+</style>

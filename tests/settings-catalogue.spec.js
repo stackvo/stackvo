@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Catalogue pane, and specifically the half that writes an offline bundle.
@@ -35,23 +33,9 @@ const replies = {};
 const calls = [];
 const dialog = { open: null };
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: (...args) => dialog.open?.(...args),
@@ -59,8 +43,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 
 const { i18n } = await import('@/i18n');
 const CataloguePane = (await import('@/components/settings/CataloguePane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 /** A machine that has fetched a catalogue — the state the button needs. */
 const FETCHED = {
@@ -87,7 +69,7 @@ async function render() {
 
   const wrapper = mount(CataloguePane, {
     attachTo: host,
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions(),
   });
 
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -160,7 +142,7 @@ describe('writing an offline bundle', () => {
     expect(text).toContain('47');
     expect(text).toContain('214');
     // 3,250,586 bytes. A byte count does not answer "will this fit".
-    expect(text).toContain('3.1 MiB');
+    expect(text).toContain('3.1 MB');
   });
 
   it('says when no signature travelled, because the far end will refuse it', async () => {

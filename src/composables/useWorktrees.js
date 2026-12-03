@@ -138,6 +138,32 @@ export function useWorktrees(name) {
     }
   }
 
+  /**
+   * F-3 — what a branch's own hostname breaks.
+   *
+   * Sanctum ties a session to a list of hostnames and Passport keeps its
+   * signing key in a gitignored file, so a branch environment signs people out
+   * with a 419 and answers token requests with a stack trace — and nothing said
+   * why. The backend reports both; the only button is the one that cannot be a
+   * variable, because a missing key is a file.
+   */
+  const keying = ref(false);
+  const keyed = ref(null);
+
+  async function passportKeys() {
+    keying.value = true;
+    keyed.value = null;
+    try {
+      await api.worktreePassportKeys(name.value);
+      keyed.value = true;
+      await load();
+    } catch (e) {
+      error.value = e;
+    } finally {
+      keying.value = false;
+    }
+  }
+
   return {
     support,
     plan,
@@ -157,5 +183,33 @@ export function useWorktrees(name) {
     create,
     remove,
     saveEnv,
+    keying,
+    keyed,
+    passportKeys,
   };
+}
+
+/**
+ * Which of the workspace's projects are worktrees, by name (N).
+ *
+ * Read once for the projects page rather than joined into `projects_list`: a
+ * worktree is a project and the list has no business carrying a second
+ * identity for it, but a row that does not say `branch of shop` leaves two
+ * unrelated-looking entries where there is one application on two branches.
+ *
+ * Failure is silence. This is a label; a workspace whose worktree file cannot
+ * be read should still show its projects.
+ */
+export function useWorktreeIndex() {
+  const worktrees = ref(new Map());
+
+  async function load() {
+    try {
+      worktrees.value = new Map(asList(await api.worktreeList()).map((w) => [w.name, w]));
+    } catch {
+      worktrees.value = new Map();
+    }
+  }
+
+  return { worktrees, load };
 }

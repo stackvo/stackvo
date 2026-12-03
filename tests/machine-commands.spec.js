@@ -1,8 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The pane that tells somebody `commands.json` exists.
@@ -22,21 +20,16 @@ globalThis.visualViewport = undefined;
 
 let reply = null;
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: { machineCommands: () => Promise.resolve(reply) },
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({ machineCommands: () => Promise.resolve(reply) })
+);
 
 const { i18n } = await import('@/i18n');
 const Pane = (await import('@/components/settings/MachineCommandsPane.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
-
 async function pane(state) {
   reply = state;
-  const wrapper = mount(Pane, { global: { plugins: [vuetify, i18n] } });
+  const wrapper = mount(Pane, { global: globalOptions() });
   await Promise.resolve();
   await Promise.resolve();
   await wrapper.vm.$nextTick();

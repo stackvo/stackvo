@@ -89,7 +89,7 @@ for on an unsigned build.
 - `src/` — the Vue 3 front end: views, components, composables, and
   `lib/ipc.js`, the one place that calls the back end.
 - `src-tauri/src/` — the Rust back end, flat, one module per concern;
-  `commands.rs` is the IPC surface.
+  `commands/` is the IPC surface.
 - `contracts/` — the manifest schema, the `.env` keys, the IPC surface.
 - `docs/` — this site and the help cards; `docs/README.md` says how the site
   is built.

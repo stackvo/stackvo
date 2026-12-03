@@ -220,8 +220,7 @@ pub fn materialize(root: &Path, relative: &str) -> Result<String> {
         std::fs::create_dir_all(parent)
             .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
     }
-    std::fs::write(&target, text)
-        .map_err(|e| Error::io(format!("writing {}", target.display()), e))?;
+    crate::atomic::write(&target, text)?;
 
     Ok(text.to_string())
 }

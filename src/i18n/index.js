@@ -165,8 +165,22 @@ export async function setLocale(locale) {
   // was born with, but it is only reached before the webview boots; from here
   // on the catalog below is what the tray says, which is what stops a third
   // language from being a change to `tray.rs`.
-  const { api } = await import('@/lib/ipc');
-  await api.prefsSet({ locale }).catch(() => {});
+  //
+  // Through the prefs store, which owns the file, so the copy the Settings page
+  // reads changes with it. Deferred like `@/lib/ipc`, which the store imports.
+  // Looking the store up here is safe: this module is *evaluated* before
+  // `main.js` creates Pinia, but `setLocale` only runs once the app is mounted.
+  // The `try` keeps the old contract that a failed write — or a test with no
+  // Pinia — never stops the language changing.
+  const [{ api }, { usePrefsStore }] = await Promise.all([
+    import('@/lib/ipc'),
+    import('@/stores/prefs'),
+  ]);
+  try {
+    await usePrefsStore().set({ locale });
+  } catch {
+    // Applied on screen already; the next launch falls back to the cache.
+  }
   await api.trayRelabel(trayLabels(i18n.global.t)).catch(() => {});
 }
 

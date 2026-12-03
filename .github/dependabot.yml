@@ -159,7 +159,11 @@ updates:
         update-types: [version-update:semver-major]
 
   - package-ecosystem: github-actions
-    directory: /
+    # `/` alone reads `.github/workflows` only; the composite action pins the
+    # toolchain, Node and cache actions, and would never be bumped.
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
       day: monday

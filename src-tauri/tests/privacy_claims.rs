@@ -30,6 +30,8 @@
 //! stops meaning anything: the tenth entry is added without a thought, and the
 //! tenth entry is the one that mattered.
 
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -167,17 +169,8 @@ fn shipped_hosts() -> BTreeMap<String, BTreeSet<String>> {
     };
 
     // The Rust side, production regions only.
-    let rust = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    for entry in std::fs::read_dir(&rust)
-        .expect("src/ is readable")
-        .flatten()
-    {
-        let path = entry.path();
-        if path.extension().is_none_or(|x| x != "rs") {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        for host in hosts_in(&production_regions(&read(&path))) {
+    for (name, source) in common::modules() {
+        for host in hosts_in(&production_regions(&source)) {
             record(&host, &name);
         }
     }

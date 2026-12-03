@@ -1,11 +1,15 @@
-//! Reading the system hosts file.
+//! Reading and rewriting the system hosts file.
 //!
-//! The web UI could only ever read this, and only through a read-only bind
-//! mount at `/host/etc/hosts` — it could tell you a domain was missing but not
-//! do anything about it, so the README's `sudo tee -a /etc/hosts` step stayed
-//! manual. Phase 1 keeps parity (read-only); the elevated write lands in Phase 3
-//! as `hosts_apply`, which is why this module already models the marker block.
+//! The web UI could only ever read this, through a read-only bind mount at
+//! `/host/etc/hosts`, so the README's `sudo tee -a /etc/hosts` step stayed
+//! manual. Here it is read directly, and [`apply`] rewrites only the lines
+//! between [`BLOCK_START`] and [`BLOCK_END`] through an elevated copy; anything
+//! outside the marker block is the user's and survives untouched.
 
+use crate::config::Env;
+use crate::contracts::env_schema;
+use crate::engine;
+use crate::error::Result;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -502,6 +506,345 @@ fn elevated_copy(from: &Path, to: &Path) -> crate::error::Result<bool> {
     }
 }
 
+/// Whether a service's hosts line should be added, removed, or left alone.
+///
+/// Split out because it decides whether the user is asked for a password. Every
+/// hosts write shows the system prompt and there is no way around it, so a
+/// toggle that would change nothing must reach no further than this function.
+///
+/// Returns `(add, remove)` as a pair of flags, or `None` for "do nothing".
+pub(crate) fn host_sync_action(
+    enabled: bool,
+    configured: bool,
+    managed: bool,
+) -> Option<(Option<()>, Option<()>)> {
+    match (enabled, configured, managed) {
+        // On and unresolvable: the admin UI would open on nothing.
+        (true, false, _) => Some((Some(()), None)),
+        // Off, resolvable, and ours to remove.
+        (false, true, true) => Some((None, Some(()))),
+        // Everything else — including a line somebody wrote by hand, which
+        // stays even when the service is switched off.
+        _ => None,
+    }
+}
+
+/// Add or remove a service's hosts line as it is switched on and off.
+///
+/// Enabling wrote the route and started the container but left the name
+/// unresolvable, so the admin UI opened on nothing. Listing every catalogue
+/// service instead was the other extreme: thirteen lines for a stack running
+/// three, which is the clutter this avoids.
+///
+/// Elevation is the constraint. Every write shows the system's authentication
+/// prompt and there is no way around it, so this asks only when the file would
+/// actually change — toggling a service whose line is already right costs
+/// nothing, and the prompt lands while the user is still looking at the button
+/// they pressed.
+///
+/// A failure here is reported, not fatal: the service is running either way,
+/// and the Domain pane lists what is still missing.
+pub(crate) async fn sync_service_host(
+    root: &std::path::Path,
+    service: &str,
+    enabled: bool,
+) -> Result<()> {
+    let env = Env::load(root)?;
+    let tld = env.tld_suffix();
+    let Some(url) = env.service_url(service) else {
+        return Ok(());
+    };
+    let domain = format!("{url}.{tld}");
+
+    let configured = status_for(std::slice::from_ref(&domain))
+        .first()
+        .is_some_and(|e| e.configured);
+
+    // Only what StackVo wrote comes back out. A line somebody added by hand
+    // stays, even for a service being turned off.
+    let managed = mapped_domains().1.contains(&domain.to_ascii_lowercase());
+
+    let Some((add, remove)) = host_sync_action(enabled, configured, managed) else {
+        return Ok(());
+    };
+
+    apply(
+        &add.map(|_| domain.clone()).into_iter().collect::<Vec<_>>(),
+        &remove.map(|_| domain).into_iter().collect::<Vec<_>>(),
+    )
+    .map(|_| ())
+}
+
+/// The domains this stack serves that `/etc/hosts` does not resolve.
+///
+/// Shared with the doctor, which had its own copy of the projects-only version.
+/// Two answers to "what is missing" is how the panel people open when something
+/// is wrong ends up reporting less than the dashboard does.
+///
+/// `status_for` is what the hosts dialog itself reads, so "missing" here cannot
+/// mean something different from "missing" there either.
+pub(crate) async fn missing_hosts(root: &std::path::Path) -> Vec<String> {
+    let split = missing_hosts_by_owner(root).await;
+    split.core.into_iter().chain(split.rest).collect()
+}
+
+/// The same list, split by whether the stack can be reached at all without it.
+#[derive(Debug, Default)]
+pub(crate) struct MissingHosts {
+    /// The two names the stack itself is addressed through.
+    pub core: Vec<String>,
+    /// Everything else: a service's admin UI, a project's domain.
+    pub rest: Vec<String>,
+}
+
+/// Which missing names hold the gate, and which are just missing.
+///
+/// The line is drawn at "is the stack reachable at all". `<suffix>` and
+/// `traefik.<suffix>` are the address of the thing itself and there is no
+/// getting to anything without them, which is why a gate that numbered them as
+/// a step and then closed over them had listed a requirement it did not
+/// require.
+///
+/// Everything else is a specific thing being unreachable. A service's admin UI
+/// is offered when that service is switched on (`sync_service_host`), a
+/// project's domain on the pages that own the project — both belong in the
+/// file, neither is a reason to refuse to open the app. That distinction was
+/// wrong here once already, in the other direction: the first version of this
+/// split blocked on every enabled service's UI too, which would have held the
+/// whole app shut over phpMyAdmin.
+///
+/// ## A name answered by DNS is not a name missing from a file
+///
+/// E-1's whole point is that a suffix can resolve without a line per project.
+/// A machine that asks the responder and gets an answer has every name under
+/// that suffix already — so counting them as missing would nag somebody about
+/// the file they just stopped needing, and, worse, hold the first-run gate shut
+/// over two names that resolve.
+///
+/// The check is two cheap local facts — is this machine pointed at us, and is
+/// anything listening — and never a lookup per domain: a name that does *not*
+/// resolve costs a resolver timeout, and this runs on the way to a screen.
+pub(crate) async fn missing_hosts_by_owner(root: &std::path::Path) -> MissingHosts {
+    let core = core_domains(root);
+    let is_core: std::collections::HashSet<String> =
+        core.iter().map(|d| d.to_ascii_lowercase()).collect();
+
+    let suffix = crate::certs::suffix(root);
+    let answered_by_dns = crate::dns::covers(&suffix);
+    let tld = crate::dns::tld_of(&suffix).map(|tld| format!(".{tld}"));
+
+    let mut out = MissingHosts::default();
+    for entry in status_for(&wanted_domains(root).await) {
+        if entry.configured {
+            continue;
+        }
+        if answered_by_dns {
+            let name = entry.domain.to_ascii_lowercase();
+            if tld.as_deref().is_some_and(|tld| {
+                name.ends_with(tld) || Some(name.as_str()) == tld.strip_prefix('.')
+            }) {
+                continue;
+            }
+        }
+        if is_core.contains(&entry.domain.to_ascii_lowercase()) {
+            out.core.push(entry.domain);
+        } else {
+            out.rest.push(entry.domain);
+        }
+    }
+    out
+}
+
+/// The admin UI of every service whose name is worth asking about.
+///
+/// **Running, or already written down.** Not "enabled" — that was the bug, and
+/// it was the same bug in three places before it was stated properly.
+/// `SERVICE_X_ENABLE` decides whether a service is *in* the compose profile,
+/// and phpMyAdmin and RabbitMQ ship switched on, so a fresh install with
+/// nothing ever started was told two hosts entries were missing. They were, in
+/// the sense that the file did not contain them; they were also the addresses
+/// of two containers that did not exist.
+///
+/// The "or already written down" half is what keeps this one list rather than
+/// two. A stopped service that has a line stays in the answer, so nothing ever
+/// offers to delete it as stale, and the file's own contents never become a
+/// thing to argue with. Without that, "what should be here" and "what is not
+/// junk" needed separate definitions — and the version of this that had two
+/// definitions is exactly how the settings pane went on listing names the
+/// dashboard had stopped listing.
+///
+/// Toggling a service on still writes its line eagerly (`sync_service_host`),
+/// and that is not the same thing: a button somebody pressed may act on intent,
+/// an unsolicited list may not.
+async fn service_domains(root: &std::path::Path) -> Vec<String> {
+    let Ok(env) = Env::load(root) else {
+        return Vec::new();
+    };
+
+    // A dead engine means nothing is running, which is the right answer here
+    // rather than a reason to fail.
+    let running: std::collections::HashSet<String> = engine::stackvo_containers()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, c)| c.running)
+        .map(|(id, _)| id)
+        .collect();
+    let (_, managed) = mapped_domains();
+
+    // A migrated workspace's services are in the table, not in `.env`, and this
+    // function only ever read `.env`. So on such a machine phpMyAdmin got a
+    // Traefik router and a certificate SAN and **no hosts line** — the browser
+    // never resolved the name, and everything downstream looked correct.
+    //
+    // Same rule as `service_source`: the table when there is one, `.env` when
+    // there is not. No union of the two — a name that came from state the user
+    // has already replaced is the drift the table exists to end.
+    match instance_domains(root, &env, &running, &managed) {
+        Some(domains) => domains,
+        None => service_domains_from(&env, &running, &managed),
+    }
+}
+
+/// The domains a migrated workspace answers on, or `None` when it has not
+/// migrated.
+///
+/// The subdomain comes from the package manifest and the *name* from
+/// [`crate::instances::Instance::domain`], so a second instance of phpMyAdmin is
+/// `phpmyadmin-5-2` rather than a second claim on `phpmyadmin` — the thing that
+/// kept twelve packages single-instance.
+fn instance_domains(
+    root: &std::path::Path,
+    env: &Env,
+    running: &std::collections::HashSet<String>,
+    managed: &std::collections::HashSet<String>,
+) -> Option<Vec<String>> {
+    if !crate::instances::path(root).exists() {
+        return None;
+    }
+    let table = crate::instances::Table::load(root).ok()?;
+    let tree = crate::market::catalogue(root).ok()?;
+    let tld = env.tld_suffix();
+
+    Some(
+        table
+            .instances
+            .iter()
+            .filter(|instance| instance.enabled)
+            .filter_map(|instance| {
+                let manifest = tree.load(&instance.service, &instance.version).ok()?;
+                let url = manifest.url.as_ref()?;
+                Some((instance.id.clone(), instance.domain(&url.subdomain, &tld)))
+            })
+            // The same two reasons a name is wanted as on the `.env` path: the
+            // container is up, or the hosts file already carries the line and
+            // taking it away would break a tab somebody has open.
+            .filter(|(id, domain)| {
+                running.contains(id) || managed.contains(&domain.to_ascii_lowercase())
+            })
+            .map(|(_, domain)| domain)
+            .collect(),
+    )
+}
+
+/// The decision itself, with both ambient reads passed in.
+///
+/// Split out because the test that guards this rule **was not hermetic** and
+/// nobody noticed for as long as it only ever ran where the rule was already
+/// satisfied. It called the whole chain, which reaches the real Docker daemon
+/// and the real `/etc/hosts`, and asserted that a fresh install asks for
+/// nothing but the two core names. That is true on a CI runner with no StackVo
+/// containers. On the machine of anyone actually running the stack, phpMyAdmin
+/// and RabbitMQ *are* running, so they are correctly included and the test
+/// fails — reporting a bug in the code when the bug is in the test.
+///
+/// A test that only passes where the daemon is idle is a test the maintainer
+/// cannot run. Both inputs are arguments now, so the rule can be checked
+/// against a stated world rather than against whichever one the machine
+/// happens to be in.
+pub(crate) fn service_domains_from(
+    env: &Env,
+    running: &std::collections::HashSet<String>,
+    managed: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let tld = env.tld_suffix();
+
+    env_schema()
+        .service_catalog()
+        .into_iter()
+        .filter_map(|(id, _)| env.service_url(&id).map(|url| (id, format!("{url}.{tld}"))))
+        .filter(|(id, domain)| {
+            running.contains(id) || managed.contains(&domain.to_ascii_lowercase())
+        })
+        .map(|(_, domain)| domain)
+        .collect()
+}
+
+/// The two names the stack answers on before anything else exists.
+///
+/// `<suffix>` because `certs::required_domains` issues for the bare name as
+/// well as the wildcard, so the app already holds that it should answer, and
+/// `traefik.<suffix>` because `routes.yml` has always written that router while
+/// nothing ever offered the entry that makes it reachable.
+///
+/// Exactly these two. Anything that can be switched off is not the address of
+/// the stack.
+pub(crate) fn core_domains(root: &std::path::Path) -> Vec<String> {
+    let Ok(env) = Env::load(root) else {
+        return Vec::new();
+    };
+    let tld = env.tld_suffix();
+
+    let mut out = vec![tld.to_string(), format!("traefik.{tld}")];
+    out.retain(|d| is_valid_domain(d));
+    out
+}
+
+/// Every domain the file should carry.
+///
+/// The one answer, used by the settings pane, the dashboard banner and the
+/// preflight gate alike. There were briefly two — a wide one for deciding what
+/// in the file is stale and a narrow one for what to warn about — and the two
+/// disagreed in the way two definitions of the same thing always do: the
+/// dashboard stopped naming phpMyAdmin and the settings pane went on listing
+/// it, on a machine where it had never run.
+pub(crate) async fn wanted_domains(root: &std::path::Path) -> Vec<String> {
+    let mut wanted: Vec<String> = crate::inventory::list_projects(root)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|p| {
+            // The main domain and every alias a hosts file can express. A
+            // wildcard is deliberately not here and is not an omission: no
+            // hosts file resolves one, so listing it would put a line in the
+            // "missing" report that no button could ever fix. It is reported
+            // as unresolvable in its own right — see `project_hostnames`.
+            p.domain
+                .into_iter()
+                .chain(
+                    p.manifest
+                        .extra_hostnames()
+                        .into_iter()
+                        .filter(|a| crate::manifest::resolves_through_hosts(a)),
+                )
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    // Everything the stack itself answers on, from the two functions that know.
+    // Restating the suffix and the proxy here — as this used to — is how the
+    // gate and the dashboard come to disagree about what the stack needs.
+    wanted.extend(core_domains(root));
+    wanted.extend(service_domains(root).await);
+
+    // A malformed domain would be refused by the writer for the whole batch,
+    // taking every valid line with it.
+    wanted.retain(|d| is_valid_domain(d));
+    wanted.sort();
+    wanted.dedup();
+    wanted
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -634,6 +977,27 @@ mod tests {
         assert!(managed.contains("managed.loc"));
         assert!(!managed.contains("live.loc"));
         assert!(all.contains("managed.loc"));
+    }
+
+    /// Every hosts write shows the system's password prompt, so the question
+    /// this table answers is "does the user get asked". A toggle that would
+    /// change nothing must not.
+    #[test]
+    fn a_hosts_prompt_only_happens_when_the_file_would_change() {
+        // Enabled and unresolvable: add it — otherwise the admin UI opens on
+        // a name that does not resolve, which is the bug this exists for.
+        assert!(host_sync_action(true, false, false).is_some());
+        assert!(host_sync_action(true, false, true).is_some());
+        // Enabled and already there: nothing to do, so no prompt.
+        assert!(host_sync_action(true, true, true).is_none());
+
+        // Disabled and ours: take it out, so the file describes the stack.
+        assert!(host_sync_action(false, true, true).is_some());
+        // Disabled but written by hand: leave it. A tool that deletes lines it
+        // did not write is a tool nobody trusts with the file again.
+        assert!(host_sync_action(false, true, false).is_none());
+        // Disabled and already absent: nothing to do.
+        assert!(host_sync_action(false, false, true).is_none());
     }
 }
 

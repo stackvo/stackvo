@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { api } from '@/lib/ipc';
+import { usePrefsStore } from '@/stores/prefs';
 import { DEFAULT_APPEARANCE, applyAppearance, migrate } from '@/lib/appearance';
 
 /**
@@ -12,11 +13,14 @@ import { DEFAULT_APPEARANCE, applyAppearance, migrate } from '@/lib/appearance';
  * whatever the user had chosen and corrected itself only if they happened to
  * open Settings.
  *
- * Writes go to preferences.json under a single `appearance` key. `prefs_set`
- * merges shallowly at the top level, so the whole object is sent every time —
- * sending one field would replace the rest with nothing.
+ * Writes go to preferences.json under a single `appearance` key, through the
+ * prefs store — which owns the file, so the boot reads it once for this store
+ * and for everything else. `prefs_set` merges shallowly at the top level, so
+ * the whole object is sent every time — sending one field would replace the
+ * rest with nothing.
  */
 export const useAppearanceStore = defineStore('appearance', () => {
+  const file = usePrefsStore();
   const value = ref({ ...DEFAULT_APPEARANCE });
   /** Named snapshots, so a look can be kept without being the current one. */
   const presets = ref([]);
@@ -25,10 +29,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
   const loaded = ref(false);
 
   async function load() {
-    const [prefs, accent] = await Promise.all([
-      api.prefsGet().catch(() => null),
-      api.systemAccent().catch(() => null),
-    ]);
+    const [prefs, accent] = await Promise.all([file.load(), api.systemAccent().catch(() => null)]);
     systemAccent.value = accent?.available ? accent.hex : null;
 
     // `theme` used to live at the top level. Carry it over rather than resetting
@@ -60,7 +61,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
   async function set(patch) {
     value.value = { ...value.value, ...patch };
     apply();
-    await api.prefsSet({ appearance: value.value }).catch(() => {});
+    await file.set({ appearance: value.value }).catch(() => {});
   }
 
   /**
@@ -76,7 +77,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
   }
 
   async function commit() {
-    await api.prefsSet({ appearance: value.value }).catch(() => {});
+    await file.set({ appearance: value.value }).catch(() => {});
   }
 
   function reset() {
@@ -97,7 +98,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
     const entry = { name: trimmed, values: { ...value.value } };
     const rest = presets.value.filter((p) => p.name !== trimmed);
     presets.value = [...rest, entry].sort((a, b) => a.name.localeCompare(b.name));
-    await api.prefsSet({ appearancePresets: presets.value }).catch(() => {});
+    await file.set({ appearancePresets: presets.value }).catch(() => {});
   }
 
   function applyPreset(name) {
@@ -114,7 +115,7 @@ export const useAppearanceStore = defineStore('appearance', () => {
 
   async function deletePreset(name) {
     presets.value = presets.value.filter((p) => p.name !== name);
-    await api.prefsSet({ appearancePresets: presets.value }).catch(() => {});
+    await file.set({ appearancePresets: presets.value }).catch(() => {});
   }
 
   /**

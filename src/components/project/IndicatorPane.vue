@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useTheme } from 'vuetify';
-import { bytes, percent } from '@/lib/format';
+import { bytes, date, percent } from '@/lib/format';
 import { heatLevel } from '@/composables/useContainerStats';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -236,7 +236,7 @@ const sparkGradient = computed(() => [colours.value.primary, colours.value.succe
       </div>
       <div v-for="day in heatmap" :key="day.label.toDateString()" class="heat-row">
         <span class="heat-day">
-          {{ day.label.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' }) }}
+          {{ date(day.label, { weekday: 'short', day: 'numeric' }) }}
         </span>
         <div class="heat-cells">
           <v-tooltip v-for="(value, hour) in day.hours" :key="hour" location="top">
@@ -258,3 +258,119 @@ const sparkGradient = computed(() => [colours.value.primary, colours.value.succe
     </div>
   </v-card>
 </template>
+
+<style scoped>
+/* This pane's own: the four metric tiles and the heat grid. They lived in
+   `project-panes.css` while nothing else used them. */
+.metric-tile {
+  height: 100%;
+}
+
+/* Heatmap ------------------------------------------------------------------ */
+.heatmap {
+  position: relative;
+}
+
+.heat-hours {
+  position: relative;
+  height: 16px;
+  margin-inline-start: 64px;
+  font-size: 0.68rem;
+  opacity: 0.6;
+}
+
+.heat-hours span {
+  position: absolute;
+}
+
+.heat-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.heat-day {
+  flex: 0 0 56px;
+  font-size: 0.7rem;
+  opacity: 0.65;
+  text-align: end;
+}
+
+.heat-cells {
+  display: grid;
+  grid-template-columns: repeat(24, 1fr);
+  gap: 3px;
+  flex: 1 1 auto;
+}
+
+.heat-cell {
+  height: 26px;
+  border-radius: min(var(--app-radius), 6px);
+  display: block;
+}
+
+/* An hour with no sample is not an hour that measured zero — the two must not
+   look alike, or the grid invents history it never had. */
+.heat-cell.empty {
+  background: rgba(var(--v-border-color), 0.08);
+}
+
+/* The ramp, in the theme's colours.
+ *
+ * Five fixed greens stood here — #0e2a16 through #66bb6a — tied to nothing:
+ * not the theme, not the accent, not the status palette. Two consequences, and
+ * the second is the one that made this worth doing. On the light theme the two
+ * quiet bands are near-black squares on a white card. And `success` is one of
+ * the three colours the colour-blind palette rewrites, so a person who had
+ * chosen Okabe-Ito got it everywhere in the app except on the one card that is
+ * nothing but a field of colour.
+ *
+ * Intensity through opacity rather than through five hand-picked shades, and
+ * that is what makes it work in both themes: the cell is the theme's `success`
+ * laid over the card, so the ramp runs from the card's own surface up to the
+ * full colour whatever that surface happens to be. Five hues cannot do this —
+ * they are picked against one background.
+ *
+ * `rgb(var(--v-theme-success))` is Vuetify's own runtime channel: it publishes
+ * every theme colour as an "R, G, B" triple on `:root` and rewrites them when
+ * the theme changes, so this follows the palette live, with no build step.
+ *
+ * Opacity and not `color-mix`, which would say the same thing more directly.
+ * This ships inside whichever WebView the machine has — WKWebView, WebView2,
+ * WebKitGTK — and none of those is a version this repository pins or can test
+ * against, which is the same reason `ci.yml` refuses to make claims about the
+ * runtime engine. `opacity` needs no such claim. */
+.heat-cell.l0 {
+  background: rgb(var(--v-theme-success));
+  opacity: 0.16;
+}
+.heat-cell.l1 {
+  background: rgb(var(--v-theme-success));
+  opacity: 0.35;
+}
+.heat-cell.l2 {
+  background: rgb(var(--v-theme-success));
+  opacity: 0.55;
+}
+.heat-cell.l3 {
+  background: rgb(var(--v-theme-success));
+  opacity: 0.78;
+}
+.heat-cell.l4 {
+  background: rgb(var(--v-theme-success));
+  opacity: 1;
+}
+
+.heat-legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.heat-legend .heat-cell {
+  width: 14px;
+  height: 14px;
+}
+</style>

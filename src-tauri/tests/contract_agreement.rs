@@ -24,6 +24,8 @@
 //! Neither shows up in a build, a clippy run, or any other test. The compiler
 //! cannot see the JSON, and the JSON cannot see the compiler.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -38,22 +40,15 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
 }
 
-/// Every `.rs` file directly under `src/`, concatenated.
+/// Every module under `src/`, concatenated — the command layer included,
+/// whether it is `commands.rs` or the files of `commands/`.
 ///
-/// Flat on purpose: `lib.rs` declares every module with `mod x;`, so a file in
-/// a subdirectory would not be part of the crate and could not carry a command.
+/// `src/bin/` is left out: `lib.rs` declares every module of the library, and a
+/// binary cannot carry a command the library registers.
 fn all_sources() -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut out = String::new();
-    let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .expect("src/ is readable")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
-    files.sort();
-    for file in files {
-        out.push_str(&read(&file));
+    for (_, text) in common::modules() {
+        out.push_str(&text);
         out.push('\n');
     }
     out

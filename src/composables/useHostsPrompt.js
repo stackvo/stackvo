@@ -1,5 +1,5 @@
-import { onMounted, onUnmounted } from 'vue';
-import { listenAll } from '@/lib/events';
+import { onMounted } from 'vue';
+import { useTauriEvent } from '@/composables/useTauriEvent';
 import { api } from '@/lib/ipc';
 
 /**
@@ -41,8 +41,7 @@ import { api } from '@/lib/ipc';
  *   dialog for this domain. Called only when a hosts line is genuinely missing.
  */
 export function useHostsPrompt(open) {
-  let teardown = null;
-  let stopped = false;
+  const events = useTauriEvent();
 
   async function consider(payload) {
     if (!payload || payload.success === false) return;
@@ -56,26 +55,16 @@ export function useHostsPrompt(open) {
     const project = await api.projectGet(name).catch(() => null);
     if (!project?.domain || project.domainConfigured) return;
 
-    if (!stopped) open(project.domain, name);
+    if (!events.isDisposed()) open(project.domain, name);
   }
 
-  onMounted(async () => {
-    const off = await listenAll(['build:success'], (_event, payload) => {
+  // Unmounting while the subscription is still resolving drops it on arrival.
+  onMounted(() => {
+    events.on(['build:success'], (_event, payload) => {
       // Deliberately not awaited: the listener is a notification, and holding
       // it open across two IPC round trips would queue the next build's event
       // behind this one's lookups.
       consider(payload);
     });
-
-    // Unmounting while the subscription was still resolving used to leave it
-    // attached with nothing left to call it back.
-    if (stopped) off();
-    else teardown = off;
-  });
-
-  onUnmounted(() => {
-    stopped = true;
-    teardown?.();
-    teardown = null;
   });
 }
