@@ -130,7 +130,13 @@ describe('language of parts (WCAG 3.1.2)', () => {
       // Comments stripped first: the markup explains *why* the value is empty
       // rather than `en`, and a scanner that read the explanation as the
       // offence would fail the file for saying the right thing.
-      const template = source.slice(source.indexOf('<template>')).replace(/<!--[\s\S]*?-->/g, '');
+      // Repeated until nothing changes, so a comment that only appears once
+      // another is removed cannot survive.
+      let template = source.slice(source.indexOf('<template>'));
+      for (let prev; prev !== template; ) {
+        prev = template;
+        template = template.replace(/<!--[\s\S]*?-->/g, '');
+      }
       expect(template, `${file} claims English for somebody else's output`).not.toMatch(
         /lang="en"/
       );

@@ -26,6 +26,8 @@ export const useOperationsStore = defineStore('operations', () => {
    * still take down what lands afterwards.
    */
   let binding = null;
+  /** Bumped by every `bind` and `unbind`, so a late subscription knows it is stale. */
+  let generation = 0;
 
   const active = computed(() =>
     Object.values(operations.value).filter((op) => op.state === 'running')
@@ -155,15 +157,16 @@ export const useOperationsStore = defineStore('operations', () => {
       }
     });
 
+    const mine = ++generation;
     binding = pending;
     let off;
     try {
       off = await pending;
     } catch (e) {
-      if (binding === pending) binding = null;
+      if (generation === mine) binding = null;
       throw e;
     }
-    if (binding !== pending) {
+    if (generation !== mine) {
       // Unbound while subscribing.
       off();
       return;
@@ -173,6 +176,7 @@ export const useOperationsStore = defineStore('operations', () => {
   }
 
   function unbind() {
+    generation++;
     binding = null;
     if (teardown) teardown();
     teardown = null;

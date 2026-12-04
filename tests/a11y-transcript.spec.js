@@ -225,7 +225,7 @@ describe('screen reader transcript', () => {
           out += `| # | Role | Announced as |\n| --- | --- | --- |\n`;
           found.forEach((f, i) => {
             const name = f.name || '**(nothing — announced by its role alone)**';
-            out += `| ${i + 1} | ${f.role} | ${name.replace(/\|/g, '\\|')} |\n`;
+            out += `| ${i + 1} | ${f.role} | ${name.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')} |\n`;
           });
         }
       }
