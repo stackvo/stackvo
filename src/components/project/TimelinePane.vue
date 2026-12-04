@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useTimeline } from '@/composables/useTimeline';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -28,21 +28,8 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const timeline = ref(null);
-const service = ref(null);
-const targets = ref([]);
-const error = ref(null);
-const loading = ref(false);
-
-const moments = computed(() => asList(timeline.value?.moments));
-const requests = computed(() => asList(timeline.value?.requests));
-
-/** Only the databases whose log this can read — the same three `querylog` names. */
-const usable = computed(() =>
-  asList(targets.value).filter((target) =>
-    ['mysql', 'mariadb', 'postgres', 'mongo'].includes(target.service)
-  )
-);
+const { timeline, service, error, loading, moments, requests, usable, load, loadTargets } =
+  useTimeline(toRef(props, 'name'));
 
 /**
  * Seconds from the first moment, so the axis reads as a duration rather than as
@@ -68,25 +55,8 @@ const ICONS = {
 };
 const iconOf = (source) => ICONS[source] ?? 'mdi-circle-small';
 
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    timeline.value = await api.requestTimeline(props.name, service.value);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
 onMounted(async () => {
-  try {
-    targets.value = asList(await api.dbTargets());
-    if (usable.value.length) service.value = usable.value[0].service;
-  } catch {
-    // A workspace with no database is a timeline of dumps, which is still one.
-  }
+  await loadTargets();
   await load();
 });
 

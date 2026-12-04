@@ -816,7 +816,7 @@
       "new": true,
       "kind": "query",
       "args": {
-        "source": "'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail'",
+        "source": "'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail' | 'herd' | 'ddev'",
         "path": "string"
       },
       "returns": "Install | null",
@@ -2071,6 +2071,7 @@
       "new": true,
       "kind": "query",
       "args": {
+        "name": "string",
         "spec": "ProjectSpec"
       },
       "returns": "ValidationReport",
@@ -4719,7 +4720,7 @@
       "note": "Container CPU is not the signal and neither is the network counter: php-fpm sits near zero whether it is serving or asleep, and network moves for health checks and DNS — one mistake stops something in use, the other never stops anything. The honest answer is the proxy's, which wrote down when it last routed to each router. A project the log has NEVER mentioned is not suspendable: that is the state of a stack that just came up, and stopping everything the first time somebody enables this would be the worst possible introduction to it."
     },
     "Install": {
-      "source": "'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail'",
+      "source": "'xampp' | 'laragon' | 'mamp' | 'valet' | 'sail' | 'herd' | 'ddev'",
       "path": "string — the installation root, or for Valet/Sail the directory that was pointed at",
       "sites": "Array<{ name: string, path: string, domain: string | null, bytes: number, partial: boolean, detected: Detected, taken: boolean, services?: string[] }>",
       "note": "L. `domain` is what the OTHER tool serves the site at, when the other tool says so: Laragon writes a vhost with a ServerName, Valet and Herd derive one from their own tld, a DDEV project's config.yaml names it and the machine's project_tld supplies the suffix, and a Sail project's .env may carry an APP_URL. XAMPP and MAMP have nothing to read, so it is null and adoption asks. Sail's localhost defaults are treated as no domain rather than imported as one."

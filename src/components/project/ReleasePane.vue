@@ -2,7 +2,6 @@
 import { onMounted, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRelease } from '@/composables/useRelease';
-import { api } from '@/lib/ipc';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -19,9 +18,23 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const { plan, tag, result, busy, error, load, build, save, loadBundle } = useRelease(
-  toRef(props, 'name')
-);
+const {
+  plan,
+  tag,
+  result,
+  busy,
+  error,
+  load,
+  build,
+  save,
+  loadBundle,
+  pushPlan,
+  pushing,
+  recipe,
+  planPush,
+  push,
+  showRecipe,
+} = useRelease(toRef(props, 'name'));
 
 /** What `docker load` said it installed, so the answer is Docker's, not ours. */
 const loaded = ref(null);
@@ -51,47 +64,6 @@ async function loadFrom() {
   loaded.value = await loadBundle(() =>
     choose({ multiple: false, filters: [{ name: 'Docker image', extensions: ['tar'] }] })
   );
-}
-
-/**
- * Pushing it, and something to run it with.
- *
- * The push plan is fetched after a successful build rather than offered
- * alongside the save button, because the two refusals it carries — an
- * unverified image, and a tag that names no registry — are the whole reason
- * pushing is safe, and both are sentences somebody has to read before there is
- * a button worth pressing.
- */
-const pushPlan = ref(null);
-const pushing = ref(false);
-const recipe = ref('');
-
-async function planPush() {
-  pushPlan.value = null;
-  try {
-    pushPlan.value = await api.releasePushPlan(props.name, tag.value || null);
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-async function push() {
-  pushing.value = true;
-  try {
-    pushPlan.value = await api.releasePush(props.name, tag.value || null);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    pushing.value = false;
-  }
-}
-
-async function showRecipe() {
-  try {
-    recipe.value = await api.releaseRecipe(props.name, tag.value || null);
-  } catch (e) {
-    error.value = e;
-  }
 }
 </script>
 

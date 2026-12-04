@@ -18,6 +18,8 @@
 //! dependency arrows only ever point downward" is a claim about intent that a
 //! parser cannot settle. Review settles it.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
@@ -120,11 +122,10 @@ fn every_link_points_at_a_file_that_exists() {
 fn the_counts_match_the_tree() {
     let doc = architecture();
 
-    let modules = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))
-        .expect("src/ is readable")
-        .filter_map(Result::ok)
-        .filter(|e| e.path().extension().is_some_and(|x| x == "rs"))
-        .count();
+    // A module is a file under `src/`, except the command layer: `commands/`
+    // is one module however many files it is split into, as it was when it
+    // was `commands.rs`.
+    let modules = common::modules().len();
     assert!(
         doc.contains(&format!("{modules} modules")),
         "ARCHITECTURE.md does not say `{modules} modules`, which is what src/ holds"
@@ -160,45 +161,64 @@ fn the_counts_match_the_tree() {
 }
 
 /// The one structural claim that *is* checkable, and the rule the whole layer
-/// diagram exists to state: only `commands.rs` names a Tauri handle.
+/// diagram exists to state: only the entry band and `commands.rs` name Tauri.
 ///
 /// This is the band rule with a test behind it. Without one it is a comment,
 /// and comments do not fail builds.
+///
+/// It used to look for managed state alone, and that was narrower than the
+/// rule: `supervisor.rs` took an `AppHandle` and read `AppState` out of it,
+/// `watcher.rs`, `octane.rs` and `pty.rs` took the handle to emit through, and
+/// `events.rs` — listed as a primitive — implemented the window sink. All of
+/// them passed. Each now takes a [`ProgressSink`] (and whatever state it needs,
+/// passed down as a value), so the check can say what the diagram says: no
+/// `tauri::`, no `AppHandle`, no `State<'_, …>` below the command layer.
+///
+/// [`ProgressSink`]: stackvo_desktop_lib::progress::ProgressSink
 #[test]
 fn only_the_command_layer_names_a_tauri_handle() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    // The entry band builds the app, so it holds the handle by definition, and
-    // `events` is the Tauri-side implementation of the `ProgressSink` trait.
+    // The entry band builds the app, so it holds the handle by definition:
+    // `app_events` is the window's `ProgressSink`, and `background` is the
+    // setup's unattended loops.
     let allowed = [
-        "commands.rs",
+        "commands/",
         "lib.rs",
         "main.rs",
         "menu.rs",
         "tray.rs",
-        "events.rs",
+        "app_events.rs",
+        "background.rs",
     ];
 
     let mut offenders = Vec::new();
-    for entry in std::fs::read_dir(&dir).expect("src/ is readable").flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".rs") || allowed.contains(&name.as_str()) {
+    for (name, source) in common::modules() {
+        if allowed.contains(&name.as_str()) {
             continue;
         }
-        let text = read(&entry.path());
+        // Comment lines dropped: a module explaining that it *no longer* takes
+        // an `AppHandle` is the module this test is satisfied by.
+        let text: String = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
         // Any managed state, however it is spelled — `State<'_, AppState>`,
         // `State<'_, pty::Registry>`, `State<'_, crate::watcher::Handle>`. A
         // narrower pattern passed while a deliberately broken module sat right
         // in front of it, which is how this one got widened.
-        if text.contains("State<'_,") {
+        if ["State<'_,", "tauri::", "AppHandle"]
+            .iter()
+            .any(|needle| text.contains(needle))
+        {
             offenders.push(name);
         }
     }
 
     assert!(
         offenders.is_empty(),
-        "these modules take Tauri's managed state, which belongs in \
-         `commands.rs` alone — a function holding it cannot be called from a \
-         test, the `diagnose` example, or the MCP surface: {offenders:?}"
+        "these modules name a Tauri type, which belongs in the entry band and \
+         `commands.rs` alone — a function holding one cannot be called from a \
+         test, the `diagnose` example, the CLI or the MCP surface: {offenders:?}"
     );
 }
 
@@ -228,55 +248,62 @@ fn only_the_command_layer_names_a_tauri_handle() {
 fn no_test_fixture_builds_its_directory_out_of_a_clock() {
     let mut offenders = Vec::new();
 
+    let mut files: Vec<PathBuf> = Vec::new();
     for dir in ["src", "tests", "examples"] {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(dir);
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|x| x != "rs") {
-                continue;
-            }
-            // This file, because the needles are in it as string literals — it
-            // is the only place in the tree where `temp_dir()` and `as_nanos()`
-            // appear together and mean nothing. Excluded by name rather than by
-            // being clever about how the literals are spelled: a scanner that
-            // hides its own needles is one nobody can grep for.
-            if path
-                .file_name()
-                .is_some_and(|n| n == "architecture_claims.rs")
-            {
-                continue;
-            }
-            // Comment lines dropped first, and `policy_claims.rs` already paid
-            // for this lesson: its first version searched a whole file and was
-            // satisfied by a path sitting in the documentation twenty lines
-            // above the parser. Here it is the reverse and worse — the note
-            // explaining *why* this rule exists sits directly above the code it
-            // fixed, so a scanner that reads prose reports every file that has
-            // been fixed.
-            let text: String = read(&path)
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .collect::<Vec<_>>()
-                .join("\n");
+        files.extend(entries.flatten().map(|entry| entry.path()));
+    }
+    // The command layer's own files, which a listing of `src/` does not reach
+    // once they are a directory.
+    files.extend(common::command_files());
+    files.sort();
+    files.dedup();
 
-            // The two have to appear in the same `format!` for this to be the
-            // bug: a file that measures a duration somewhere and builds a temp
-            // path somewhere else is not doing anything wrong. Read per
-            // statement rather than per file, splitting on the `;` that ends
-            // one — cheap, and precise enough that it has no false positive in
-            // this tree.
-            for statement in text.split(';') {
-                if statement.contains("temp_dir()")
-                    && (statement.contains("as_nanos()")
-                        || statement.contains("as_micros()")
-                        || statement.contains("as_millis()"))
-                {
-                    offenders.push(path.file_name().unwrap().to_string_lossy().to_string());
-                    break;
-                }
+    for path in files {
+        if path.extension().is_none_or(|x| x != "rs") {
+            continue;
+        }
+        // This file, because the needles are in it as string literals — it
+        // is the only place in the tree where `temp_dir()` and `as_nanos()`
+        // appear together and mean nothing. Excluded by name rather than by
+        // being clever about how the literals are spelled: a scanner that
+        // hides its own needles is one nobody can grep for.
+        if path
+            .file_name()
+            .is_some_and(|n| n == "architecture_claims.rs")
+        {
+            continue;
+        }
+        // Comment lines dropped first, and `policy_claims.rs` already paid
+        // for this lesson: its first version searched a whole file and was
+        // satisfied by a path sitting in the documentation twenty lines
+        // above the parser. Here it is the reverse and worse — the note
+        // explaining *why* this rule exists sits directly above the code it
+        // fixed, so a scanner that reads prose reports every file that has
+        // been fixed.
+        let text: String = read(&path)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // The two have to appear in the same `format!` for this to be the
+        // bug: a file that measures a duration somewhere and builds a temp
+        // path somewhere else is not doing anything wrong. Read per
+        // statement rather than per file, splitting on the `;` that ends
+        // one — cheap, and precise enough that it has no false positive in
+        // this tree.
+        for statement in text.split(';') {
+            if statement.contains("temp_dir()")
+                && (statement.contains("as_nanos()")
+                    || statement.contains("as_micros()")
+                    || statement.contains("as_millis()"))
+            {
+                offenders.push(path.file_name().unwrap().to_string_lossy().to_string());
+                break;
             }
         }
     }

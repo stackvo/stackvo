@@ -1,10 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import { PRESET_FILE } from '@/composables/useStackPreset';
+import { globalOptions } from './support/mount.js';
 
 /**
  * Where a preset lives, and the notice that says one is here.
@@ -28,11 +26,8 @@ globalThis.visualViewport = undefined;
 let answer = null;
 const applied = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: {
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({
     projectRequirements: () => Promise.resolve(answer),
     presetApply: (path) => {
       applied.push(path);
@@ -40,13 +35,11 @@ vi.mock('@/lib/ipc', () => ({
     },
     projectRequirementsApply: () => Promise.resolve({ changes: [] }),
     projectRequirementsDeclare: () => Promise.resolve(null),
-  },
-}));
+  })
+);
 
 const { i18n } = await import('@/i18n');
 const Pane = (await import('@/components/project/RequirementsPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const AT = '/Users/x/StackVo/projects/shop/stackvo.preset.json';
 
@@ -62,7 +55,7 @@ async function pane(state) {
   applied.length = 0;
   const wrapper = mount(Pane, {
     props: { name: 'shop' },
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions(),
   });
   await Promise.resolve();
   await Promise.resolve();

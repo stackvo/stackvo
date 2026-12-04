@@ -34,6 +34,8 @@
 //!     keeps its own base64 *decoder* un-gated, so PowerShell's encoding is
 //!     checked against an independent implementation on a Mac.
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -45,25 +47,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn sources() -> Vec<(String, String)> {
-    let dir = repo_root().join("src-tauri/src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("src-tauri/src is readable")
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "rs"))
-        .collect();
-    files.sort();
-    files
-        .into_iter()
-        .map(|p| {
-            let name = p
-                .file_name()
-                .and_then(|n| n.to_str())
-                .expect("a source file has a name")
-                .to_string();
-            let text = std::fs::read_to_string(&p).expect("a source file is readable");
-            (name, text)
-        })
-        .collect()
+    common::modules()
 }
 
 /// A `#[cfg(...)]` line, stripped to the platforms it names.
@@ -242,8 +226,11 @@ fn the_linux_runner_is_still_here_and_matches_what_ci_installs() {
 
     let dockerfile = std::fs::read_to_string(repo_root().join("tools/linux/Dockerfile"))
         .expect("tools/linux/Dockerfile is readable");
+    // ci.yml plus the setup action its jobs call, which holds the base list.
     let ci = std::fs::read_to_string(repo_root().join(".github/workflows/ci.yml"))
-        .expect("ci.yml is readable");
+        .expect("ci.yml is readable")
+        + &std::fs::read_to_string(repo_root().join(".github/actions/setup-stackvo/action.yml"))
+            .expect("the setup action is readable");
 
     // The packages are stated in two places and the second one goes stale. The
     // ones that matter are the ones whose absence changes the answer: without

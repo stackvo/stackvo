@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createPinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The three things the debug bridge's file now holds, and how a row for each
@@ -32,28 +29,11 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
-const { i18n } = await import('@/i18n');
 const DumpView = (await import('@/components/DumpView.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const DUMP = {
   at: 1_787_940_507.1,
@@ -96,7 +76,7 @@ function mountView(events) {
       components: { DumpView },
       template: '<v-app><DumpView project="shop" scope="project" /></v-app>',
     },
-    { global: { plugins: [createPinia(), vuetify, i18n] } }
+    { global: globalOptions({ pinia: true }) }
   );
 }
 

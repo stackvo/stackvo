@@ -1,7 +1,7 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useDusk } from '@/composables/useDusk';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -29,49 +29,7 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const plan = ref(null);
-const steps = ref(null);
-const error = ref(null);
-const loading = ref(false);
-const busy = ref(null);
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    plan.value = await api.duskPlan(props.name);
-  } catch (e) {
-    plan.value = null;
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function apply() {
-  busy.value = 'apply';
-  error.value = null;
-  try {
-    plan.value = await api.duskApply(props.name);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-async function trust() {
-  busy.value = 'trust';
-  error.value = null;
-  steps.value = null;
-  try {
-    steps.value = await api.duskTrust(props.name);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
+const { plan, steps, error, loading, busy, load, apply, trust } = useDusk(toRef(props, 'name'));
 
 watch(
   () => props.name,

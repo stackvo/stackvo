@@ -216,3 +216,24 @@ describe('the event groups the store binds', () => {
     }
   });
 });
+
+/**
+ * `bind` is async, and the shell can be unmounted — or bind twice — while the
+ * subscription is still resolving.
+ */
+describe('binding', () => {
+  it('subscribes once when asked twice at the same time', async () => {
+    const ops = useOperationsStore();
+    await Promise.all([ops.bind(), ops.bind()]);
+    expect(listeners, 'two overlapping binds subscribed twice').toHaveLength(1);
+  });
+
+  it('takes down a subscription that lands after the unbind', async () => {
+    const ops = useOperationsStore();
+    const binding = ops.bind();
+    ops.unbind();
+    await binding;
+
+    expect(listeners, 'the late subscription outlived its unbind').toHaveLength(0);
+  });
+});

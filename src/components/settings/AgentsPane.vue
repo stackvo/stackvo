@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue';
+import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useAgents } from '@/composables/useAgents';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import { useCopyTick } from '@/composables/useCopyTick';
@@ -32,61 +32,28 @@ import { useCopyTick } from '@/composables/useCopyTick';
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const status = ref({ binary: null, source: null, root: null, clients: [] });
-const error = ref(null);
-const busy = ref(null);
-const loading = ref(false);
-const allowWrites = ref(false);
-/** Empty is every project, which is what a grant with no `--project` means. */
-const scope = ref([]);
-/** `null` is no limit — the server's own default, and what omitting `--for`
- *  means. Zero is treated the same way rather than as an expired grant. */
-const minutes = ref(null);
-
-/**
- * The flags this grant renders to.
- *
- * A second implementation of `grant::Grant::to_args`, and the only one that
- * had to be written twice: the preview has to show what will be written before
- * anything is written, and the value that would be written lives in Rust. The
- * pair is held by `agents_install`'s own round trip — what this sends produces
- * these flags on the other side — and the order here is the order there.
- */
-const grantArgs = computed(() => {
-  const args = [];
-  if (allowWrites.value) args.push('--allow-writes');
-  if (scope.value.length) args.push(`--project=${scope.value.join(',')}`);
-  if (allowWrites.value && minutes.value > 0) {
-    const m = Number(minutes.value);
-    args.push(m % 60 === 0 ? `--for=${m / 60}h` : `--for=${m}m`);
-  }
-  return args;
-});
-
-/**
- * The rules half.
- *
- * Registering the server makes the tools reachable; it does not make them used
- * — which is why every rival ships a rules file beside its MCP server and this
- * pane now has two halves rather than one. The state lives here rather than in
- * a pane of its own because the two are one decision: somebody who registers
- * Cursor wants Cursor told what the server is for, and a second Settings page
- * would be a second place to forget.
- */
-const rules = ref([]);
-const projects = ref([]);
-/** `null` is the workspace root, which is the sensible default and the only
- *  choice that works before any project exists. */
-const project = ref(null);
-const rulesBusy = ref(null);
-
-const ready = computed(() => Boolean(status.value.binary));
-
-/** Clients this machine has. The rest are listed dimmed rather than hidden —
- *  "Cursor is not here" is an answer, and an absent row reads as a bug. */
-const rows = computed(() =>
-  [...status.value.clients].sort((a, b) => Number(b.present) - Number(a.present))
-);
+const {
+  status,
+  error,
+  busy,
+  loading,
+  allowWrites,
+  scope,
+  minutes,
+  grantArgs,
+  projects,
+  project,
+  rulesBusy,
+  ready,
+  rows,
+  workspaceRules,
+  globalRules,
+  load,
+  applyRules,
+  removeRules,
+  install,
+  remove,
+} = useAgents();
 
 /**
  * The block to paste when this cannot write the file itself.
@@ -116,104 +83,6 @@ function state(client) {
 function rulesState(row) {
   if (!row.installed) return 'absent';
   return row.current ? 'installed' : 'stale';
-}
-
-/** The two scopes, kept apart in the list because they answer different
- *  questions: one travels with the repository, the other with the machine. */
-const workspaceRules = computed(() => rules.value.filter((r) => r.scope === 'workspace'));
-const globalRules = computed(() => rules.value.filter((r) => r.scope === 'global'));
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    status.value = await api.agentsStatus();
-    // Not fatal, and deliberately not awaited together: the client list is
-    // about the machine and answers with no workspace open, while the rules
-    // list needs one for its workspace half. A failure in the second must not
-    // blank the first.
-    // `asList`, not the value: a command that answers with nothing must not
-    // leave the two computeds below iterating `undefined`.
-    rules.value = asList(await api.rulesStatus(project.value ?? undefined));
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-
-  try {
-    projects.value = asList(await api.projectsList()).map((p) => p.name);
-  } catch {
-    // No workspace, or an unreadable one. The picker simply offers the root.
-    projects.value = [];
-  }
-}
-
-async function applyRules(row) {
-  rulesBusy.value = `${row.id}:${row.scope}`;
-  error.value = null;
-  try {
-    await api.rulesApply(row.id, row.scope, project.value ?? undefined);
-    await load();
-  } catch (e) {
-    // Re-read first, then report — the same order the installer above uses,
-    // and for the same reason: a failed write may still have changed the file.
-    await load();
-    error.value = e;
-  } finally {
-    rulesBusy.value = null;
-  }
-}
-
-async function removeRules(row) {
-  rulesBusy.value = `${row.id}:${row.scope}`;
-  error.value = null;
-  try {
-    await api.rulesRemove(row.id, row.scope, project.value ?? undefined);
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    rulesBusy.value = null;
-  }
-}
-
-async function install(client) {
-  busy.value = client.id;
-  error.value = null;
-  try {
-    await api.agentsInstall(
-      client.id,
-      allowWrites.value,
-      scope.value,
-      allowWrites.value ? minutes.value : null
-    );
-    await load();
-  } catch (e) {
-    // Re-read first, then report — the same order SecretsPane settled on, for
-    // the same reason: a failed write may still have changed the file, and a
-    // row showing the old state would be a claim nobody checked. `load()`
-    // clears the error on the way in, so it is set afterwards.
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-async function remove(client) {
-  busy.value = client.id;
-  error.value = null;
-  try {
-    await api.agentsRemove(client.id);
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
 }
 
 onMounted(load);

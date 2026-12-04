@@ -86,6 +86,11 @@ pub struct Plan {
     pub skipped: Vec<(String, String)>,
 }
 
+/// What this generator cannot render, in the words the user sees.
+fn unsupported(message: impl Into<String>) -> Error {
+    Error::new(Code::Unsupported, message)
+}
+
 /// Resolve a manifest's extension list into an install plan.
 ///
 /// `strict` is the v1 behaviour change: the Bash generator answers "unknown
@@ -93,7 +98,11 @@ pub struct Plan {
 /// produces an image that builds fine and lacks the extension. Strict mode
 /// turns those into errors; compat mode reproduces the silence, and is what the
 /// differential test runs.
-pub fn resolve(php_version: &str, extensions: &[String], strict: bool) -> Result<Plan, String> {
+pub fn resolve(
+    php_version: &str,
+    extensions: &[String],
+    strict: bool,
+) -> crate::error::Result<Plan> {
     let matrix = &php_extensions().extensions;
 
     let mut apt = Vec::new();
@@ -109,7 +118,9 @@ pub fn resolve(php_version: &str, extensions: &[String], strict: bool) -> Result
 
         let Some(spec) = matrix.get(ext) else {
             if strict {
-                return Err(format!("`{ext}` is not in the extension matrix"));
+                return Err(unsupported(format!(
+                    "`{ext}` is not in the extension matrix"
+                )));
             }
             // The Bash `*)` catch-all returns an empty package list, so an
             // unknown name reaches docker-php-ext-install verbatim and fails
@@ -140,7 +151,7 @@ pub fn resolve(php_version: &str, extensions: &[String], strict: bool) -> Result
         if let Some(removed) = &spec.removed_in {
             if cmp_php_version(php_version, removed) != Ordering::Less {
                 if strict {
-                    return Err(format!("`{ext}` was removed in PHP {removed}"));
+                    return Err(unsupported(format!("`{ext}` was removed in PHP {removed}")));
                 }
                 skip(&format!("removed in PHP {removed}"), &mut skipped);
                 continue;
@@ -149,9 +160,9 @@ pub fn resolve(php_version: &str, extensions: &[String], strict: bool) -> Result
 
         if spec.install == "special" {
             if strict {
-                return Err(format!(
+                return Err(unsupported(format!(
                     "`{ext}` needs an install path v1 does not implement"
-                ));
+                )));
             }
             skip("requires special setup", &mut skipped);
             continue;
@@ -160,7 +171,7 @@ pub fn resolve(php_version: &str, extensions: &[String], strict: bool) -> Result
         if let Some(min) = &spec.min_php {
             if cmp_php_version(php_version, min) == Ordering::Less {
                 if strict {
-                    return Err(format!("`{ext}` needs PHP >= {min}"));
+                    return Err(unsupported(format!("`{ext}` needs PHP >= {min}")));
                 }
                 skip(&format!("needs PHP >= {min}"), &mut skipped);
                 continue;
@@ -779,9 +790,9 @@ pub fn render_lang_dockerfile(
     runtime: &str,
     project_name: &str,
     lang: &crate::manifest::LangConfig,
-) -> Result<String, String> {
-    let (image, tag_suffix) =
-        lang_image(runtime).ok_or_else(|| format!("{runtime} is not a lang runtime"))?;
+) -> crate::error::Result<String> {
+    let (image, tag_suffix) = lang_image(runtime)
+        .ok_or_else(|| unsupported(format!("{runtime} is not a lang runtime")))?;
     let label = match runtime {
         "python" => "Python",
         "go" => "Go",
@@ -827,28 +838,31 @@ pub fn render_from_manifest(
     opts: &ToolchainOptions,
     strict: bool,
     default_server: &str,
-) -> Result<String, String> {
+) -> crate::error::Result<String> {
     if manifest.runtime == "node" {
         let node = manifest
             .node
             .as_ref()
-            .ok_or("runtime is node but there is no node block")?;
+            .ok_or_else(|| unsupported("runtime is node but there is no node block"))?;
         return Ok(render_node_dockerfile(&manifest.name, node));
     }
 
     if crate::manifest::LANG_RUNTIMES.contains(&manifest.runtime.as_str()) {
         let lang = manifest.lang.as_ref().ok_or_else(|| {
-            format!(
+            unsupported(format!(
                 "runtime is {} but there is no config block",
                 manifest.runtime
-            )
+            ))
         })?;
         return render_lang_dockerfile(&manifest.runtime, &manifest.name, lang);
     }
 
-    let php = manifest.php.as_ref().ok_or("not a PHP project")?;
+    let php = manifest
+        .php
+        .as_ref()
+        .ok_or_else(|| unsupported("not a PHP project"))?;
     let server = Server::parse(manifest.server_or(default_server))
-        .ok_or_else(|| format!("unknown server: {:?}", manifest.server))?;
+        .ok_or_else(|| unsupported(format!("unknown server: {:?}", manifest.server)))?;
 
     let mut plan = resolve(&php.version, &php.extensions, strict)?;
     if server == Server::Swoole {
@@ -1937,22 +1951,27 @@ pub fn compose_projects_from<'a>(
 
 // ================================================================ traefik
 
-/// The four services that get a file-provider route.
+/// The five services that get a file-provider route, in the order they are
+/// rendered. Each is routed to its `ui_port` in [`crate::config::SERVICE_PORTS`].
 ///
 /// Everything else reaches Traefik through container labels in its own compose
-/// template. These four do not, because their containers are declared without
+/// template. These five do not, because their containers are declared without
 /// labels — so if a service ever stops appearing at its domain, this list is
 /// the first place to look.
-const TRAEFIK_ROUTED: [(&str, u16); 5] = [
-    ("rabbitmq", 15672),
+const TRAEFIK_ROUTED: [&str; 5] = [
+    "rabbitmq",
     // Both catchers, same UI port by Mailpit's own design — safe to list
     // together because a route is only rendered for an *enabled* service.
     // Mailpit is the default; MailHog stays for stacks that already run it.
-    ("mailhog", 8025),
-    ("mailpit", 8025),
-    ("kibana", 5601),
-    ("grafana", 3000),
+    "mailhog", "mailpit", "kibana", "grafana",
 ];
+
+/// The UI port Traefik forwards a routed service to.
+fn traefik_port(service: &str) -> u16 {
+    crate::config::service_ports(service)
+        .and_then(|s| s.ui_port)
+        .expect("every TRAEFIK_ROUTED service has a ui_port in config::SERVICE_PORTS")
+}
 
 /// Inputs for the Traefik files, read from `.env`.
 pub struct TraefikOptions<'a> {
@@ -2028,7 +2047,7 @@ pub fn render_traefik_routes(opts: &TraefikOptions) -> String {
         "    root:\n      rule: \"Host(`{tld}`)\"\n      entryPoints:\n        - websecure\n      service: api@internal\n      tls: {{}}\n"
     ));
 
-    for (service, _) in TRAEFIK_ROUTED {
+    for service in TRAEFIK_ROUTED {
         if !opts.enabled(service) {
             continue;
         }
@@ -2046,10 +2065,11 @@ pub fn render_traefik_routes(opts: &TraefikOptions) -> String {
     out.push_str(&user_routers);
 
     out.push_str("\n  services:\n");
-    for (service, port) in TRAEFIK_ROUTED {
+    for service in TRAEFIK_ROUTED {
         if !opts.enabled(service) {
             continue;
         }
+        let port = traefik_port(service);
         out.push_str(&format!(
             "    {service}:\n      loadBalancer:\n        servers:\n          - url: \"http://stackvo-{service}:{port}\"\n"
         ));
@@ -2177,14 +2197,45 @@ pub fn service_source(root: &std::path::Path) -> crate::error::Result<crate::ins
 
 pub fn render_generated(root: &std::path::Path) -> crate::error::Result<Rendered> {
     let env = Env::load(root)?;
+    refuse_unresolved_secrets(&env)?;
 
-    // Before anything is rendered, because the failure is silent otherwise.
-    //
-    // A key whose keystore entry did not answer is *absent* from the map, so
-    // `{{ SERVICE_MYSQL_ROOT_PASSWORD | default('root') }}` renders `root` and
-    // a database comes up on a password the user last set years ago and does
-    // not know is in force. Every other consumer of `Env` can live with a
-    // missing key; this one writes it into a file that starts a container.
+    let mut files: Vec<GenFile> = Vec::new();
+    let mut errors: Vec<(String, String)> = Vec::new();
+
+    // ---- per-project files ----
+    let manifests = render_project_files(root, &env, &mut files, &mut errors);
+
+    // ---- the projects compose file ----
+    files.push(projects_compose_file(
+        root,
+        &manifests,
+        &env.default_server(),
+    )?);
+
+    // ---- the base compose (stackvo.yml) ----
+    let vars = crate::template::variables(&env, root);
+    files.extend(base_compose_file(root, &vars));
+
+    // ---- services: configs and the dynamic compose ----
+    render_service_files(root, &vars, &mut files)?;
+
+    // ---- traefik ----
+    files.extend(traefik_files(root, &env));
+
+    // ---- the registry mirror ----
+    apply_registry_mirror(&mut files);
+
+    Ok((files, errors))
+}
+
+/// Before anything is rendered, because the failure is silent otherwise.
+///
+/// A key whose keystore entry did not answer is *absent* from the map, so
+/// `{{ SERVICE_MYSQL_ROOT_PASSWORD | default('root') }}` renders `root` and
+/// a database comes up on a password the user last set years ago and does
+/// not know is in force. Every other consumer of `Env` can live with a
+/// missing key; this one writes it into a file that starts a container.
+fn refuse_unresolved_secrets(env: &Env) -> crate::error::Result<()> {
     let unresolved = env.unresolved_secrets();
     if !unresolved.is_empty() {
         return Err(Error::new(
@@ -2197,35 +2248,58 @@ pub fn render_generated(root: &std::path::Path) -> crate::error::Result<Rendered
         .with_hint(crate::hints::UNLOCK_THE_KEYSTORE)
         .with_details(serde_json::json!({ "keys": unresolved })));
     }
+    Ok(())
+}
 
-    let limits = ServerSettings::from_env(&env);
-    let extras = ServerExtras::load(root, &env);
-    // The workspace's answer for a project that did not choose a server. It was
-    // `"nginx"` in five places here, so `SUPPORTED_SERVERS_DEFAULT=caddy` moved
-    // the wizard and nothing else — see `config::DEFAULT_SERVER`.
-    let default_server = env.default_server();
-    let opts = ToolchainOptions {
-        tools: env.list("PHP_DEFAULT_TOOLS"),
-        apt_packages: env.list("PHP_DEFAULT_APT_PACKAGES"),
-        composer_version: env
-            .get("PHP_TOOL_COMPOSER_VERSION")
-            .unwrap_or("latest")
-            .to_string(),
-        nodejs_version: env
-            .get("PHP_TOOL_NODEJS_VERSION")
-            .unwrap_or("20")
-            .to_string(),
-    };
+/// What every project render in one run shares, read from `.env` once.
+struct ProjectRender<'a> {
+    root: &'a std::path::Path,
+    opts: ToolchainOptions,
+    limits: ServerSettings,
+    extras: ServerExtras,
+    /// The workspace's answer for a project that did not choose a server. It
+    /// was `"nginx"` in five places here, so `SUPPORTED_SERVERS_DEFAULT=caddy`
+    /// moved the wizard and nothing else — see `config::DEFAULT_SERVER`.
+    default_server: String,
+}
 
-    let mut files: Vec<GenFile> = Vec::new();
-    let mut errors: Vec<(String, String)> = Vec::new();
+impl<'a> ProjectRender<'a> {
+    fn new(root: &'a std::path::Path, env: &Env) -> Self {
+        Self {
+            root,
+            opts: ToolchainOptions {
+                tools: env.list("PHP_DEFAULT_TOOLS"),
+                apt_packages: env.list("PHP_DEFAULT_APT_PACKAGES"),
+                composer_version: env
+                    .get("PHP_TOOL_COMPOSER_VERSION")
+                    .unwrap_or("latest")
+                    .to_string(),
+                nodejs_version: env
+                    .get("PHP_TOOL_NODEJS_VERSION")
+                    .unwrap_or("20")
+                    .to_string(),
+            },
+            limits: ServerSettings::from_env(env),
+            extras: ServerExtras::load(root, env),
+            default_server: env.default_server(),
+        }
+    }
+}
+
+/// Every project's own files, and the manifests they were rendered from.
+fn render_project_files(
+    root: &std::path::Path,
+    env: &Env,
+    files: &mut Vec<GenFile>,
+    errors: &mut Vec<(String, String)>,
+) -> Vec<(String, crate::manifest::Manifest)> {
+    let ctx = ProjectRender::new(root, env);
 
     // Once, not per project: every project that shares on the LAN shares on the
     // same address, and asking the routing table in a loop would be asking the
     // same question once per manifest.
     let lan_address = crate::lan::address();
 
-    // ---- per-project files ----
     let mut manifests: Vec<(String, crate::manifest::Manifest)> = Vec::new();
     if let Some(entries) =
         crate::workspace::projects_root(root).and_then(|p| std::fs::read_dir(p).ok())
@@ -2244,135 +2318,177 @@ pub fn render_generated(root: &std::path::Path) -> crate::error::Result<Rendered
             let Ok(mut m) = crate::manifest::read(&path.join("stackvo.json"), name) else {
                 continue;
             };
+            add_lan_alias(&mut m, name, lan_address);
 
-            // LAN sharing is an extra hostname and nothing more, so it joins
-            // the list the manifest already has rather than growing a second
-            // path through the renderer. Added here rather than in
-            // `manifest::read`, because `read` answers what is on disk and this
-            // name is not: it is computed from the address this machine has
-            // right now, and a manifest that reported it would be reporting
-            // something that expires with a DHCP lease.
-            if m.lan_share {
-                if let Some(ip) = lan_address {
-                    m.aliases.push(crate::lan::domain_for(name, ip));
-                }
-            }
-
-            // Node writes into the project source dir, PHP into generated/ (C-19).
-            // C-19, generalised: every snapshot runtime builds from the
-            // project source dir, so that is where its Dockerfile lives.
-            let dockerfile_path = if m.runtime != "php" {
-                path.join("Dockerfile")
-            } else {
-                root.join("generated/projects")
-                    .join(name)
-                    .join("Dockerfile")
-            };
-
-            match render_from_manifest(&m, &opts, false, &default_server) {
-                Ok(content) => files.push(GenFile {
-                    label: format!("{name}/Dockerfile"),
-                    path: dockerfile_path,
-                    scope: "projects",
-                    content,
-                }),
-                Err(e) => errors.push((format!("{name}/Dockerfile"), e)),
-            }
-
-            // A node build context must never swallow host node_modules, so
-            // this is rewritten beside the Dockerfile on every run.
-            let dockerignore = match m.runtime.as_str() {
-                "node" => Some(NODE_DOCKERIGNORE),
-                other => lang_dockerignore(other),
-            };
-            if let Some(content) = dockerignore {
-                files.push(GenFile {
-                    label: format!("{name}/.dockerignore"),
-                    path: path.join(".dockerignore"),
-                    scope: "projects",
-                    content: content.to_string(),
-                });
-            }
-
-            // ---- the repository's other runtimes -------------------------
-            //
-            // One Dockerfile and one `.dockerignore` per component, written
-            // into the component's own directory — which is where its build
-            // context is, the same rule C-19 settled for a snapshot runtime.
-            // Nothing here runs for a project with no components, which is
-            // every project that existed before the field.
-            for (id, component) in m.components.iter() {
-                let dir = path.join(&component.path);
-                let rendered = if component.runtime == "node" {
-                    Ok(render_node_dockerfile(
-                        &format!("{name}/{id}"),
-                        &component.as_node(),
-                    ))
-                } else {
-                    render_lang_dockerfile(
-                        &component.runtime,
-                        &format!("{name}/{id}"),
-                        &component.as_lang(),
-                    )
-                };
-
-                match rendered {
-                    Ok(content) => files.push(GenFile {
-                        label: format!("{name}/{}/Dockerfile", component.path),
-                        path: dir.join("Dockerfile"),
-                        scope: "projects",
-                        content,
-                    }),
-                    Err(e) => errors.push((format!("{name}/{id}/Dockerfile"), e)),
-                }
-
-                let ignore = match component.runtime.as_str() {
-                    "node" => Some(NODE_DOCKERIGNORE),
-                    other => lang_dockerignore(other),
-                };
-                if let Some(content) = ignore {
-                    files.push(GenFile {
-                        label: format!("{name}/{}/.dockerignore", component.path),
-                        path: dir.join(".dockerignore"),
-                        scope: "projects",
-                        content: content.to_string(),
-                    });
-                }
-            }
-
-            // nginx.conf / supervisord.conf / Caddyfile per server; apache,
-            // swoole and node correctly contribute nothing here.
-            //
-            // The workspace's own directives, plus this project's
-            // directory-listing switch appended to them. Appended rather than
-            // merged: the workspace file is the user's and comes first, and a
-            // switch that silently overrode a directive somebody wrote by hand
-            // would be a setting arguing with a file.
-            let server = m.server_or(&default_server);
-            let extras = match crate::site::listing_directives(server) {
-                Some(directives) if crate::site::read(root, name).directory_listing => {
-                    extras.with_appended(server, directives)
-                }
-                _ => extras.clone(),
-            };
-
-            for (file, content) in
-                render_project_config_files_with(&m, &limits, &extras, &default_server)
-            {
-                files.push(GenFile {
-                    label: format!("{name}/{file}"),
-                    path: root.join("generated/projects").join(name).join(file),
-                    scope: "projects",
-                    content,
-                });
-            }
+            render_project_dockerfile(&ctx, &path, name, &m, files, errors);
+            render_component_files(&path, name, &m, files, errors);
+            render_server_files(&ctx, name, &m, files);
             manifests.push((name.to_string(), m));
         }
     }
+    manifests
+}
 
-    // ---- the projects compose file ----
-    let projects = compose_projects_from(&manifests, &default_server);
-    files.push(GenFile {
+/// LAN sharing is an extra hostname and nothing more, so it joins the list the
+/// manifest already has rather than growing a second path through the
+/// renderer. Added here rather than in `manifest::read`, because `read`
+/// answers what is on disk and this name is not: it is computed from the
+/// address this machine has right now, and a manifest that reported it would
+/// be reporting something that expires with a DHCP lease.
+fn add_lan_alias(
+    m: &mut crate::manifest::Manifest,
+    name: &str,
+    lan_address: Option<std::net::Ipv4Addr>,
+) {
+    if m.lan_share {
+        if let Some(ip) = lan_address {
+            m.aliases.push(crate::lan::domain_for(name, ip));
+        }
+    }
+}
+
+/// The project's Dockerfile and, beside it where the runtime needs one, its
+/// `.dockerignore`.
+fn render_project_dockerfile(
+    ctx: &ProjectRender<'_>,
+    path: &std::path::Path,
+    name: &str,
+    m: &crate::manifest::Manifest,
+    files: &mut Vec<GenFile>,
+    errors: &mut Vec<(String, String)>,
+) {
+    // Node writes into the project source dir, PHP into generated/ (C-19).
+    // C-19, generalised: every snapshot runtime builds from the
+    // project source dir, so that is where its Dockerfile lives.
+    let dockerfile_path = if m.runtime != "php" {
+        path.join("Dockerfile")
+    } else {
+        ctx.root
+            .join("generated/projects")
+            .join(name)
+            .join("Dockerfile")
+    };
+
+    match render_from_manifest(m, &ctx.opts, false, &ctx.default_server) {
+        Ok(content) => files.push(GenFile {
+            label: format!("{name}/Dockerfile"),
+            path: dockerfile_path,
+            scope: "projects",
+            content,
+        }),
+        Err(e) => errors.push((format!("{name}/Dockerfile"), e.message)),
+    }
+
+    // A node build context must never swallow host node_modules, so
+    // this is rewritten beside the Dockerfile on every run.
+    let dockerignore = match m.runtime.as_str() {
+        "node" => Some(NODE_DOCKERIGNORE),
+        other => lang_dockerignore(other),
+    };
+    if let Some(content) = dockerignore {
+        files.push(GenFile {
+            label: format!("{name}/.dockerignore"),
+            path: path.join(".dockerignore"),
+            scope: "projects",
+            content: content.to_string(),
+        });
+    }
+}
+
+/// The repository's other runtimes.
+///
+/// One Dockerfile and one `.dockerignore` per component, written into the
+/// component's own directory — which is where its build context is, the same
+/// rule C-19 settled for a snapshot runtime. Nothing here runs for a project
+/// with no components, which is every project that existed before the field.
+fn render_component_files(
+    path: &std::path::Path,
+    name: &str,
+    m: &crate::manifest::Manifest,
+    files: &mut Vec<GenFile>,
+    errors: &mut Vec<(String, String)>,
+) {
+    for (id, component) in m.components.iter() {
+        let dir = path.join(&component.path);
+        let rendered = if component.runtime == "node" {
+            Ok(render_node_dockerfile(
+                &format!("{name}/{id}"),
+                &component.as_node(),
+            ))
+        } else {
+            render_lang_dockerfile(
+                &component.runtime,
+                &format!("{name}/{id}"),
+                &component.as_lang(),
+            )
+        };
+
+        match rendered {
+            Ok(content) => files.push(GenFile {
+                label: format!("{name}/{}/Dockerfile", component.path),
+                path: dir.join("Dockerfile"),
+                scope: "projects",
+                content,
+            }),
+            Err(e) => errors.push((format!("{name}/{id}/Dockerfile"), e.message)),
+        }
+
+        let ignore = match component.runtime.as_str() {
+            "node" => Some(NODE_DOCKERIGNORE),
+            other => lang_dockerignore(other),
+        };
+        if let Some(content) = ignore {
+            files.push(GenFile {
+                label: format!("{name}/{}/.dockerignore", component.path),
+                path: dir.join(".dockerignore"),
+                scope: "projects",
+                content: content.to_string(),
+            });
+        }
+    }
+}
+
+/// nginx.conf / supervisord.conf / Caddyfile per server; apache, swoole and
+/// node correctly contribute nothing here.
+///
+/// The workspace's own directives, plus this project's directory-listing
+/// switch appended to them. Appended rather than merged: the workspace file is
+/// the user's and comes first, and a switch that silently overrode a directive
+/// somebody wrote by hand would be a setting arguing with a file.
+fn render_server_files(
+    ctx: &ProjectRender<'_>,
+    name: &str,
+    m: &crate::manifest::Manifest,
+    files: &mut Vec<GenFile>,
+) {
+    let server = m.server_or(&ctx.default_server);
+    let extras = match crate::site::listing_directives(server) {
+        Some(directives) if crate::site::read(ctx.root, name).directory_listing => {
+            ctx.extras.with_appended(server, directives)
+        }
+        _ => ctx.extras.clone(),
+    };
+
+    for (file, content) in
+        render_project_config_files_with(m, &ctx.limits, &extras, &ctx.default_server)
+    {
+        files.push(GenFile {
+            label: format!("{name}/{file}"),
+            path: ctx.root.join("generated/projects").join(name).join(file),
+            scope: "projects",
+            content,
+        });
+    }
+}
+
+/// `docker-compose.projects.yml`.
+fn projects_compose_file(
+    root: &std::path::Path,
+    manifests: &[(String, crate::manifest::Manifest)],
+    default_server: &str,
+) -> crate::error::Result<GenFile> {
+    let projects = compose_projects_from(manifests, default_server);
+    Ok(GenFile {
         label: "docker-compose.projects.yml".into(),
         path: root.join("generated/docker-compose.projects.yml"),
         scope: "projects",
@@ -2383,75 +2499,80 @@ pub fn render_generated(root: &std::path::Path) -> crate::error::Result<Rendered
                 .display()
                 .to_string(),
         ),
-    });
+    })
+}
 
-    // ---- the base compose (stackvo.yml) ----
-    //
-    // Traefik and the network — `generate_base_compose` renders
-    // `core/compose/base.yml` through the same substitution engine the
-    // service templates use. This was the one file the Sprint 15 "verify
-    // covers everything" claim missed; enumerated here, the claim is true.
-    let vars = crate::template::variables(&env, root);
-    if let Some(text) = crate::skeleton::read_template(root, "core/compose/base.yml") {
+/// The base compose, `stackvo.yml`.
+///
+/// Traefik and the network — `generate_base_compose` renders
+/// `core/compose/base.yml` through the same substitution engine the service
+/// templates use. This was the one file the Sprint 15 "verify covers
+/// everything" claim missed; enumerated here, the claim is true.
+fn base_compose_file(
+    root: &std::path::Path,
+    vars: &std::collections::BTreeMap<String, String>,
+) -> Option<GenFile> {
+    let text = crate::skeleton::read_template(root, "core/compose/base.yml")?;
+    Some(GenFile {
+        label: "stackvo.yml".into(),
+        path: root.join("generated/stackvo.yml"),
+        scope: "services",
+        content: crate::template::render(&text, vars),
+    })
+}
+
+/// The services' config files and `docker-compose.dynamic.yml`.
+///
+/// One source. See `service_source` for what happened to the other.
+fn render_service_files(
+    root: &std::path::Path,
+    vars: &std::collections::BTreeMap<String, String>,
+    files: &mut Vec<GenFile>,
+) -> crate::error::Result<()> {
+    let table = service_source(root)?;
+    let tree = crate::market::catalogue(root)?;
+    let network =
+        crate::config::docker_network_of(vars.get("DOCKER_DEFAULT_NETWORK").map(String::as_str));
+    let tld = crate::config::tld_suffix_of(vars.get("DEFAULT_TLD_SUFFIX").map(String::as_str));
+
+    // The keystore, read through the same helper `.env` values go
+    // through — one answer to "what is this secret", not two.
+    let secrets = |reference: &str| {
+        crate::secrets::entry_of(reference)
+            .and_then(|entry| crate::secrets::read(entry).ok().flatten())
+    };
+
+    let rendered = crate::render::dynamic_compose(root, &table, &tree, &network, &tld, &secrets)?;
+
+    for config in rendered.configs {
         files.push(GenFile {
-            label: "stackvo.yml".into(),
-            path: root.join("generated/stackvo.yml"),
+            label: format!(
+                "configs/{}",
+                crate::paths::to_label(
+                    &config
+                        .path
+                        .strip_prefix(root.join("generated/configs"))
+                        .unwrap_or(&config.path)
+                        .display()
+                        .to_string()
+                )
+            ),
+            path: config.path,
             scope: "services",
-            content: crate::template::render(&text, &vars),
+            content: config.contents,
         });
     }
+    files.push(GenFile {
+        label: "docker-compose.dynamic.yml".into(),
+        path: root.join("generated/docker-compose.dynamic.yml"),
+        scope: "services",
+        content: rendered.compose,
+    });
+    Ok(())
+}
 
-    // ---- services: configs and the dynamic compose ----
-    //
-    // One source. See `service_source` for what happened to the other.
-    {
-        let table = service_source(root)?;
-        {
-            let tree = crate::market::catalogue(root)?;
-            let network = crate::config::docker_network_of(
-                vars.get("DOCKER_DEFAULT_NETWORK").map(String::as_str),
-            );
-            let tld =
-                crate::config::tld_suffix_of(vars.get("DEFAULT_TLD_SUFFIX").map(String::as_str));
-
-            // The keystore, read through the same helper `.env` values go
-            // through — one answer to "what is this secret", not two.
-            let secrets = |reference: &str| {
-                crate::secrets::entry_of(reference)
-                    .and_then(|entry| crate::secrets::read(entry).ok().flatten())
-            };
-
-            let rendered =
-                crate::render::dynamic_compose(root, &table, &tree, &network, &tld, &secrets)?;
-
-            for config in rendered.configs {
-                files.push(GenFile {
-                    label: format!(
-                        "configs/{}",
-                        crate::paths::to_label(
-                            &config
-                                .path
-                                .strip_prefix(root.join("generated/configs"))
-                                .unwrap_or(&config.path)
-                                .display()
-                                .to_string()
-                        )
-                    ),
-                    path: config.path,
-                    scope: "services",
-                    content: config.contents,
-                });
-            }
-            files.push(GenFile {
-                label: "docker-compose.dynamic.yml".into(),
-                path: root.join("generated/docker-compose.dynamic.yml"),
-                scope: "services",
-                content: rendered.compose,
-            });
-        }
-    }
-
-    // ---- traefik ----
+/// `traefik.yml` and the file-provider routes.
+fn traefik_files(root: &std::path::Path, env: &Env) -> [GenFile; 2] {
     let catalog = env_schema().service_catalog();
     let services: Vec<(&str, bool, Option<&str>)> = catalog
         .iter()
@@ -2479,38 +2600,40 @@ pub fn render_generated(root: &std::path::Path) -> crate::error::Result<Rendered
         routes: user_routes,
     };
 
-    files.push(GenFile {
-        label: "traefik/traefik.yml".into(),
-        path: root.join("generated/traefik/traefik.yml"),
-        scope: "services",
-        content: render_traefik_config(&traefik),
-    });
-    files.push(GenFile {
-        label: "traefik/dynamic/routes.yml".into(),
-        path: root.join("generated/traefik/dynamic/routes.yml"),
-        scope: "services",
-        content: render_traefik_routes(&traefik),
-    });
+    [
+        GenFile {
+            label: "traefik/traefik.yml".into(),
+            path: root.join("generated/traefik/traefik.yml"),
+            scope: "services",
+            content: render_traefik_config(&traefik),
+        },
+        GenFile {
+            label: "traefik/dynamic/routes.yml".into(),
+            path: root.join("generated/traefik/dynamic/routes.yml"),
+            scope: "services",
+            content: render_traefik_routes(&traefik),
+        },
+    ]
+}
 
-    // ---- the registry mirror ----
-    //
-    // Last, and over the rendered text rather than inside each renderer. Every
-    // image reference in the workspace passes through this function on its way
-    // to disk, so one pass here covers the project Dockerfiles, both compose
-    // files and every service template at once — and a renderer added next
-    // year is covered without anybody remembering to do it.
-    //
-    // `crate::policy` carries the three references this deliberately leaves
-    // alone, each of which would otherwise break a build.
+/// The registry mirror.
+///
+/// Last, and over the rendered text rather than inside each renderer. Every
+/// image reference in the workspace passes through this function on its way
+/// to disk, so one pass here covers the project Dockerfiles, both compose
+/// files and every service template at once — and a renderer added next
+/// year is covered without anybody remembering to do it.
+///
+/// `crate::policy` carries the three references this deliberately leaves
+/// alone, each of which would otherwise break a build.
+fn apply_registry_mirror(files: &mut [GenFile]) {
     if let Some(prefix) = crate::policy::current().registry_prefix() {
-        for file in &mut files {
+        for file in files {
             if crate::policy::rewrites(&file.label) {
                 file.content = crate::policy::rewrite(&file.content, prefix);
             }
         }
     }
-
-    Ok((files, errors))
 }
 
 /// The routing warning, computed the same way the render does — kept separate
@@ -2705,8 +2828,7 @@ pub fn write_generated(
         }
         clear_bind_mount_placeholder(&f.path)
             .map_err(|e| Error::io(format!("clearing {}", f.path.display()), e))?;
-        std::fs::write(&f.path, &f.content)
-            .map_err(|e| Error::io(format!("writing {}", f.path.display()), e))?;
+        crate::atomic::write(&f.path, &f.content)?;
         on_file(&f.label);
         written.push(f.label);
     }
@@ -2843,6 +2965,14 @@ mod tests {
     }
 
     use super::*;
+
+    /// Every routed service has a UI port to route to — `traefik_port` would
+    /// otherwise panic in the middle of a render.
+    #[test]
+    fn every_traefik_routed_service_has_a_catalogue_ui_port() {
+        let ports: Vec<u16> = TRAEFIK_ROUTED.iter().map(|s| traefik_port(s)).collect();
+        assert_eq!(ports, [15672, 8025, 8025, 5601, 3000]);
+    }
 
     // ------------------------------------------------ extra hostnames
 

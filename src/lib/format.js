@@ -1,4 +1,6 @@
-/** Byte and duration formatting shared by the views. */
+/** Byte, duration and date formatting shared by the views. */
+
+import { i18n } from '@/i18n';
 
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 
@@ -53,6 +55,47 @@ export function micros(value, decimals = 1) {
   if (Math.abs(us) < 1000) return `${Math.round(us)} µs`;
   if (Math.abs(us) < 1_000_000) return `${(us / 1000).toFixed(decimals)} ms`;
   return `${(us / 1_000_000).toFixed(decimals)} s`;
+}
+
+/** The defaults of `toLocaleString`, `toLocaleDateString` and `toLocaleTimeString`. */
+/** @type {Intl.DateTimeFormatOptions} */
+const DAY = { year: 'numeric', month: 'numeric', day: 'numeric' };
+/** @type {Intl.DateTimeFormatOptions} */
+const CLOCK = { hour: 'numeric', minute: 'numeric', second: 'numeric' };
+/** @type {Record<string, Intl.DateTimeFormatOptions>} */
+const DATE_STYLES = { datetime: { ...DAY, ...CLOCK }, date: DAY, time: CLOCK };
+
+/**
+ * A date in the language picked in the app, not the system's.
+ *
+ * `toLocaleString()` with no argument answers in the WebView's locale, so a
+ * Turkish screen showed dates in whatever the machine was set to. Read from
+ * the i18n instance, which makes a template using this re-render when the
+ * language changes.
+ *
+ * Takes a `Date`, epoch milliseconds or anything `Date` parses. Nothing in is
+ * a dash; something that does not parse is shown as written, because a raw
+ * timestamp is better evidence than `Invalid Date`.
+ *
+ * @param {Date | number | string | null | undefined} value
+ * @param {'datetime' | 'date' | 'time' | Intl.DateTimeFormatOptions} [style]
+ */
+export function date(value, style = 'datetime') {
+  if (value === null || value === undefined || value === '') return '—';
+  const parsed = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(parsed.getTime())) return String(value);
+  const options = typeof style === 'string' ? DATE_STYLES[style] : style;
+  try {
+    return parsed.toLocaleString(i18n.global.locale.value, options);
+  } catch {
+    // A pack tag `Intl` does not know: the system's locale beats nothing.
+    return parsed.toLocaleString(undefined, options);
+  }
+}
+
+/** The time of day, in the app's language. */
+export function time(value) {
+  return date(value, 'time');
 }
 
 /** Threshold colour shared by every meter, so they read consistently. */

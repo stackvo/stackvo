@@ -18,7 +18,7 @@ hero:
   shots:
     - { file: web/dashboard.webp, label: Panel, alt: "Panel: CPU, bellek, disk, ağ ve çalışan projeler" }
     - { file: web/projects.webp, label: Projeler, alt: "Projeler sayfası: her proje ve konteynerinin durumu" }
-    - { file: web/project-detail.webp, label: Proje sayfası, alt: "Bir projenin sayfası: her biri tek konuya ait 45 panel" }
+    - { file: web/project-detail.webp, label: Proje sayfası, alt: "Bir projenin sayfası: her konu için bir panel" }
     - { file: web/mail.webp, label: Mail, alt: "Posta kutusu: uygulamanın gönderdiği her şey, pencerede okunur" }
     - { file: web/logs.webp, label: Loglar, alt: "Bütün projelerin logları tek yerde, canlı" }
   secondary:

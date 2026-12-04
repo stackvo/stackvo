@@ -1,8 +1,8 @@
 <script setup>
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { listen } from '@tauri-apps/api/event';
-import { api } from '@/lib/ipc';
+import { time } from '@/lib/format';
+import { useOctane } from '@/composables/useOctane';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -25,64 +25,9 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const status = ref(null);
-const error = ref(null);
-const loading = ref(false);
-const busy = ref(null);
-/** The last reload the watcher did, so an automatic one is visible. */
-const last = ref(null);
-
-let stop = null;
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    status.value = await api.octaneStatus(props.name);
-  } catch (e) {
-    status.value = null;
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function setAuto(enabled) {
-  busy.value = 'auto';
-  error.value = null;
-  try {
-    status.value = await api.octaneAutoReload(props.name, enabled);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-async function reloadNow() {
-  busy.value = 'reload';
-  error.value = null;
-  try {
-    await api.octaneReload(props.name);
-    last.value = { ok: true, at: new Date().toLocaleTimeString() };
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-// The watcher's reloads happen whether or not this pane is open; while it is,
-// they show up here. A failed one is shown too — a reload that silently did
-// not happen is the same experience as the bug this removes.
-listen('octane:reloaded', ({ payload }) => {
-  if (payload?.project !== props.name) return;
-  last.value = { ok: payload.ok, at: new Date().toLocaleTimeString(), auto: true };
-}).then((off) => {
-  stop = off;
-});
-
-onBeforeUnmount(() => stop?.());
+const { status, busy, error, loading, last, load, setAuto, reloadNow } = useOctane(
+  toRef(props, 'name')
+);
 
 watch(
   () => props.name,
@@ -173,8 +118,8 @@ watch(
           </v-icon>
           {{
             last.ok
-              ? t(last.auto ? 'octane.lastAuto' : 'octane.lastManual', { at: last.at })
-              : t('octane.lastFailed', { at: last.at })
+              ? t(last.auto ? 'octane.lastAuto' : 'octane.lastManual', { at: time(last.at) })
+              : t('octane.lastFailed', { at: time(last.at) })
           }}
         </p>
 

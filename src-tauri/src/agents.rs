@@ -83,7 +83,7 @@ use std::path::{Path, PathBuf};
 pub const ENTRY: &str = "stackvo";
 
 /// The suffix of the copy taken before a file is rewritten.
-pub const BACKUP_SUFFIX: &str = ".stackvo-backup";
+pub const BACKUP_SUFFIX: &str = crate::atomic::BACKUP_SUFFIX;
 
 /// How a client spells an MCP server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,37 +198,6 @@ pub fn config_path(id: &str) -> Option<PathBuf> {
         .cloned()
 }
 
-/// The home directory, asking the environment first on every platform.
-///
-/// `dirs::home_dir()` is not symmetric and the asymmetry is invisible from a
-/// Mac: on Unix it reads `$HOME`, and on Windows it ignores `%USERPROFILE%` and
-/// asks the shell for `FOLDERID_Profile` instead. So this module honoured a
-/// relocated home on two platforms out of three, and the third was the one
-/// nobody here runs.
-///
-/// It surfaced as the last failing test on Windows — `agent_install.rs` points
-/// `HOME` and `USERPROFILE` at a scratch directory and asserts the path it gets
-/// back is inside it, which is the only way that file can exercise the write
-/// half without editing the real profile of whoever is running it. On Windows
-/// the assertion failed, and the honest reading is not that the test assumes
-/// POSIX: it is that this module would have written into a place Windows itself
-/// says is not the user's home.
-///
-/// The alternative was to skip the test on Windows, and that is the trade #35
-/// already caught once — `runner.rs` looked thoroughly tested there while
-/// having no coverage at all. A file that installs into somebody's home is the
-/// wrong one to leave untested on the platform where the resolution differs.
-fn home() -> Option<PathBuf> {
-    // Windows sets this itself, to the same directory the shell reports, and
-    // the two part company exactly where honouring it matters: a redirected
-    // profile, a service, a test that owns its own home.
-    #[cfg(windows)]
-    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(profile));
-    }
-    dirs::home_dir()
-}
-
 /// Every place a client might keep its configuration, best first.
 ///
 /// One entry for all but two of them, and the two are not an inconsistency:
@@ -242,7 +211,7 @@ fn home() -> Option<PathBuf> {
 ///   it. A hard-coded `~/.codex` would edit a file that installation does not
 ///   read.
 pub fn config_candidates(id: &str) -> Vec<PathBuf> {
-    let Some(home) = home() else {
+    let Some(home) = crate::appdir::home() else {
         return Vec::new();
     };
 
@@ -821,32 +790,13 @@ fn rewrite(id: &str, edit: impl FnOnce(&str) -> Result<String>) -> Result<String
         ));
     };
 
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
-    let updated = edit(&existing)?;
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
-    }
-
-    // Only when there was something to lose. Writing a backup of a file that
-    // did not exist leaves an empty `.stackvo-backup` that reads as a lost
-    // configuration.
-    if !existing.is_empty() {
-        let backup = backup_path(&path);
-        std::fs::write(&backup, &existing)
-            .map_err(|e| Error::io(format!("writing {}", backup.display()), e))?;
-    }
-
-    crate::atomic::write(&path, &updated)?;
+    crate::atomic::rewrite_with_backup(&path, edit)?;
     Ok(path.display().to_string())
 }
 
 /// `~/.cursor/mcp.json` → `~/.cursor/mcp.json.stackvo-backup`.
 pub fn backup_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(BACKUP_SUFFIX);
-    path.with_file_name(name)
+    crate::atomic::backup_path(path)
 }
 
 /// Register the server with one client. Returns the file written.

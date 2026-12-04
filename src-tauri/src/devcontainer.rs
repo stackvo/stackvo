@@ -374,7 +374,7 @@ fn dockerfile(
 ) -> Result<String> {
     if manifest.runtime == "php" {
         return crate::generator::render_from_manifest(manifest, opts, false, default_server)
-            .map_err(|e| Error::new(Code::InvalidManifest, e));
+            .map_err(|e| Error::new(Code::InvalidManifest, e.message));
     }
 
     let mut out = String::from("# Written by StackVo — the development environment for this\n");

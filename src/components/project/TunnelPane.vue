@@ -1,7 +1,6 @@
 <script setup>
 import { computed, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { useCopyTick } from '@/composables/useCopyTick';
 import { useTunnel } from '@/composables/useTunnel';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -57,6 +56,7 @@ const {
   saveAuth,
   reveal,
   saveName,
+  openInBrowser,
 } = useTunnel(toRef(props, 'name'));
 const { copied, copy } = useCopyTick();
 
@@ -152,7 +152,7 @@ const unprotectedLink = computed(
     <template v-else-if="tunnel?.running || tunnel?.failure">
       <v-alert v-if="tunnel.url" type="success" variant="tonal" class="mb-3">
         <div class="d-flex align-center ga-2 flex-wrap">
-          <button type="button" class="field-link" @click="api.openInBrowser(tunnel.url)">
+          <button type="button" class="field-link" @click="openInBrowser(tunnel.url)">
             {{ tunnel.url }}
           </button>
           <v-btn

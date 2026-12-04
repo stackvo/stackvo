@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { usePackageAuthoring } from '@/composables/usePackageAuthoring';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import SideSheet from '@/components/SideSheet.vue';
 
@@ -38,9 +38,17 @@ const service = ref('');
 const version = ref('');
 const image = ref('');
 
-const report = ref(null);
-const error = ref(null);
-const busy = ref(false);
+const {
+  report,
+  error,
+  busy,
+  problems,
+  resealed,
+  reset,
+  scaffold,
+  lint,
+  seal: sealPackage,
+} = usePackageAuthoring();
 
 /** The categories the package tree is laid out by. */
 const CATEGORIES = [
@@ -55,32 +63,14 @@ const CATEGORIES = [
 ];
 
 const named = computed(() => !!service.value && !!version.value);
-const problems = computed(() => asList(report.value?.problems));
-const resealed = computed(() => asList(report.value?.resealed));
 
 watch(model, (open) => {
-  if (!open) return;
-  report.value = null;
-  error.value = null;
+  if (open) reset();
 });
 
-async function run(fn) {
-  busy.value = true;
-  error.value = null;
-  try {
-    report.value = await fn();
-  } catch (e) {
-    error.value = e;
-    report.value = null;
-  } finally {
-    busy.value = false;
-  }
-}
-
-const create = () =>
-  run(() => api.packageScaffold(category.value, service.value, version.value, image.value));
-const check = () => run(() => api.packageLint(category.value, service.value, version.value));
-const seal = () => run(() => api.packageSeal(category.value, service.value, version.value));
+const create = () => scaffold(category.value, service.value, version.value, image.value);
+const check = () => lint(category.value, service.value, version.value);
+const seal = () => sealPackage(category.value, service.value, version.value);
 </script>
 
 <template>

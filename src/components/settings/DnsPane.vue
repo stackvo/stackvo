@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useDns } from '@/composables/useDns';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
@@ -38,16 +38,19 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
  */
 const { t } = useI18n();
 
-const status = ref(null);
-const check = ref(null);
-const error = ref(null);
-const busy = ref(false);
-const testing = ref(false);
-
-/** Nothing this app can apply — the pane shows the line instead of a switch. */
-const manual = computed(() => status.value?.mechanism === 'manual');
-/** A mechanism exists but no password prompt does. Linux without polkit. */
-const readOnly = computed(() => !manual.value && status.value?.writable === false);
+const {
+  status,
+  check,
+  error,
+  busy,
+  testing,
+  manual,
+  readOnly,
+  load,
+  toggle,
+  toggleResolver,
+  test,
+} = useDns();
 
 const mechanismLabel = computed(() =>
   status.value?.mechanism ? t(`dns.mechanisms.${status.value.mechanism}`) : ''
@@ -62,41 +65,6 @@ const probes = computed(() => {
     ...result[key],
   }));
 });
-
-async function run(fn) {
-  busy.value = true;
-  error.value = null;
-  try {
-    status.value = await fn();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-const load = () => run(() => api.dnsStatus());
-const toggle = () => run(() => (status.value?.listening ? api.dnsStop() : api.dnsStart()));
-const toggleResolver = () =>
-  run(() => (status.value?.configured ? api.dnsResolverRemove() : api.dnsResolverInstall()));
-
-/**
- * The status is reloaded with the check: a machine that was pointed at us and
- * has since had its resolver changed underneath the app would otherwise keep a
- * stale switch position beside a fresh failure.
- */
-async function test() {
-  testing.value = true;
-  error.value = null;
-  try {
-    check.value = await api.dnsCheck();
-    status.value = await api.dnsStatus();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    testing.value = false;
-  }
-}
 
 onMounted(load);
 </script>

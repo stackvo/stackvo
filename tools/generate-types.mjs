@@ -11,11 +11,11 @@
  * command is declared. Re-measured before this was written, and one fact
  * settles it for this repository rather than merely delaying it:
  *
- * **There is no TypeScript here.** No `tsconfig.json`, no `.ts` file, no
- * `lang="ts"` in any of the 135 `.js`/`.vue` sources. `tauri-specta`'s output is
- * a TypeScript module of typed `invoke` wrappers — in a project with no
- * compiler configured, that is a file nothing reads and nothing checks, bought
- * with three new crates and an attribute on 245 command functions.
+ * **There is no TypeScript source here.** No `.ts` file but the `.d.ts` this
+ * writes, no `lang="ts"` in any `.js`/`.vue` source. `tauri-specta`'s output is
+ * a TypeScript module of typed `invoke` wrappers — in a project written in
+ * JavaScript, that is a module nothing imports, bought with three new crates
+ * and an attribute on every command function.
  *
  * The gap is that the front end stays untyped. The generator was
  * never what was missing; the *types* were. And the contract already is the
@@ -27,9 +27,10 @@
  * ## What this does not do, and it is the honest half
  *
  * A `.d.ts` beside JavaScript is **editor** typing: autocompletion, argument
- * names, a red squiggle on a misspelled command. It is not a build gate. Making
- * it one means `tsc --noEmit --checkJs` over 135 files, which is a cleanup with
- * its own size and its own decision. This is the half that has no prerequisite.
+ * names, a red squiggle on a misspelled command. On its own it is not a build
+ * gate; the gate is `npm run types:tsc`, which runs `tsc --noEmit --checkJs`
+ * (see `tsconfig.json`, `strict` off) over the JavaScript under `src/` against
+ * this file, and CI runs it beside `--check`.
  *
  * ## The types are as good as the contract's prose, and that is measured
  *

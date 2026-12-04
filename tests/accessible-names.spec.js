@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { mockIpc } from './support/ipc.js';
 import { mount } from '@vue/test-utils';
 
 /**
@@ -114,12 +115,9 @@ function controls(root) {
 /** Mount one page and hand back its controls. */
 async function pageControls(name) {
   vi.resetModules();
-  vi.doMock('@/lib/ipc', () => ({
-    StackvoError: class extends Error {},
-    call: vi.fn(),
-    asList: (value) => (Array.isArray(value) ? value : []),
-    api: new Proxy({}, { get: () => () => Promise.resolve(undefined) }),
-  }));
+  vi.doMock('@/lib/ipc', () =>
+    mockIpc(new Proxy({}, { get: () => () => Promise.resolve(undefined) }))
+  );
   vi.doMock('@/lib/events', async (importOriginal) => ({
     ...(await importOriginal()),
     listenAll: async () => () => {},

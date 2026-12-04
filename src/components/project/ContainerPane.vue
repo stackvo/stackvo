@@ -1,6 +1,6 @@
 <script setup>
 import { useI18n } from 'vue-i18n';
-import { bytes } from '@/lib/format';
+import { bytes, date } from '@/lib/format';
 import { useCopyTick } from '@/composables/useCopyTick';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -56,9 +56,7 @@ const { copied, copy } = useCopyTick();
           </div>
           <div class="field">
             <span class="field-key">{{ t('projectDetail.uptime') }}</span>
-            <span class="field-val">{{
-              details.startedAt ? new Date(details.startedAt).toLocaleString() : '—'
-            }}</span>
+            <span class="field-val">{{ date(details.startedAt) }}</span>
           </div>
           <div class="field">
             <span class="field-key">{{ t('projectDetail.restartPolicy') }}</span>
@@ -91,9 +89,7 @@ const { copied, copy } = useCopyTick();
           </div>
           <div class="field">
             <span class="field-key">{{ t('projectDetail.created') }}</span>
-            <span class="field-val">{{
-              details.created ? new Date(details.created).toLocaleString() : '—'
-            }}</span>
+            <span class="field-val">{{ date(details.created) }}</span>
           </div>
           <div class="field">
             <span class="field-key">{{ t('projectDetail.containerId') }}</span>

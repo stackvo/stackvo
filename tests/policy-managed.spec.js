@@ -1,13 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import { useEnvEditor, provideEnvEditor } from '@/composables/useEnvEditor';
 import ManagedBadge from '@/components/settings/ManagedBadge.vue';
 import PolicyNotice from '@/components/settings/PolicyNotice.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The managed-machine half of the settings surface.
@@ -26,9 +23,7 @@ const api = vi.hoisted(() => ({
   envSet: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api }));
-
-const vuetify = createVuetify({ components, directives });
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
 /** Mount a component under one editor, the way `Settings.vue` provides it. */
 function withEditor(component, editor, props = {}) {
@@ -39,7 +34,7 @@ function withEditor(component, editor, props = {}) {
         return () => h(component, props);
       },
     }),
-    { global: { plugins: [vuetify, i18n] } }
+    { global: globalOptions() }
   );
 }
 

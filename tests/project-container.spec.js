@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Container section: three panes over one container.
@@ -19,23 +17,9 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { useTunnel, TUNNEL_POLL_MS } = await import('@/composables/useTunnel');
 const { useWorkers } = await import('@/composables/useWorkers');
@@ -43,7 +27,6 @@ const { useCopyTick, COPY_HOLD } = await import('@/composables/useCopyTick');
 const { i18n } = await import('@/i18n');
 const ContainerPane = (await import('@/components/project/ContainerPane.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
 const ref = (value) => ({ value });
 
 beforeEach(() => {
@@ -414,7 +397,7 @@ describe('the container pane', () => {
           },
           running: true,
         },
-        global: { plugins: [vuetify, i18n] },
+        global: globalOptions(),
       }
     );
 
@@ -429,7 +412,7 @@ describe('the container pane', () => {
         components: { ContainerPane },
         template: '<v-app><ContainerPane :project="{ built: false }" /></v-app>',
       },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
 
     expect(wrapper.text()).toContain(i18n.global.t('projects.notBuilt'));

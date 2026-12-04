@@ -242,8 +242,8 @@ Sol taraftaki yedi sayfa uygulamanın tamamıdır:
 | **Mail** | Uygulamanın gönderdiği e-postalar; HTML önizleme, arama, bağlantı denetimi |
 | **Ayarlar** | Alan adı, sertifika, PHP, tanılama, yedekler, yapay zekâ asistanları |
 
-Bir projenin adına tıkladığınızda **proje sayfası** açılır: 45 panel, her biri tek
-bir konuya ait — Genel bakış, Servisler, Günlükler, Terminal, Xdebug, Profilleyici,
+Bir projenin adına tıkladığınızda **proje sayfası** açılır: her konu için bir
+panel — Genel bakış, Servisler, Günlükler, Terminal, Xdebug, Profilleyici,
 Neden yavaş, Snapshot'lar, Worktree'ler, Paylaş, Üretim imajı, Manifest… Her
 panelin sağ üstünde bir **?** düğmesi vardır ve o panelin ne yaptığını kendi
 diliyle anlatır.
@@ -340,14 +340,16 @@ yan yana çalıştırabilirsiniz.
                    ┌──────────────────────────────┐
    Pencere ────────►│                              │
    (Vue 3)          │   Rust çekirdek              │──► Docker / Compose
-   stackvo CLI ────►│   (131 modül, 352 komut)     │──► Traefik · mkcert · hosts
+   stackvo CLI ────►│   (üçü için tek yol)         │──► Traefik · mkcert · hosts
    stackvo-mcp ────►│                              │──► Dosya sistemi (workspace)
    (AI asistanı)    └──────────────────────────────┘
 ```
 
 Üçü de `contracts/ipc.json` sözleşmesine bakar. Sözleşmede olmayan bir komutu
 uygulayan CLI kodu **derlenmez** — bu bir alışkanlık değil, testle zorlanan bir
-kural.
+kural. Üçünün de sunduğu işler — bir projeyi kancalarıyla başlatmak, durdurmak
+ve yeniden başlatmak, yığını açıp kapatmak, yeniden üretmek — çekirdekte tek bir
+gövdedir (`ops`); birbirinden uzaklaşan üç kopya değil.
 
 ---
 
@@ -734,11 +736,11 @@ kendisidir ve Traefik 80 yerine 8000'e bakar.
 │  StackVo Desktop  (host'ta normal bir kullanıcı süreci)             │
 │                                                                     │
 │  ┌───────────────┐   contracts/ipc.json    ┌────────────────────┐   │
-│  │  Ön yüz       │  348 komut / 75 olay    │  Arka uç (Rust)    │   │
-│  │  Vue 3        │◄───────────────────────►│  130 modül         │   │
-│  │  Vuetify 3    │      Tauri IPC          │  ~76k satır        │   │
+│  │  Ön yüz       │                         │  Arka uç (Rust)    │   │
+│  │  Vue 3        │◄───────────────────────►│  Tauri 2           │   │
+│  │  Vuetify 3    │      Tauri IPC          │  bollard · tokio   │   │
 │  │  Pinia        │                         │                    │   │
-│  │  ~38k satır   │                         │                    │   │
+│  │               │                         │                    │   │
 │  └───────────────┘                         └─────────┬──────────┘   │
 └──────────────────────────────────────────────────────┼──────────────┘
                                                        │ bollard / compose
@@ -760,49 +762,37 @@ Vue bileşeni
   └─ composable (src/composables/useX.js)        durum, markup yok
        └─ api.projectCreate(spec)                src/lib/ipc.js
             └─ invoke('project_create', {...})   Tauri IPC
-                 └─ #[tauri::command] project_create      src-tauri/src/commands.rs
+                 └─ #[tauri::command] project_create      src-tauri/src/commands/project.rs
                       ├─ state.root()                     çalışma alanı, yoksa hata
                       ├─ manifest::parse / validate       şema; serbest JSON değil
                       ├─ scaffold::write(...)             projenin dosyaları
-                      ├─ generator::render(...)           compose + Dockerfile + proxy
+                      ├─ ops::generate(...)               compose + Dockerfile + proxy
                       └─ runner::run_operation(...)       docker compose, akış hâlinde
                            └─ olaylar: project:creating → project:created
 ```
 
 ### Arka uç katmanları
 
-Bağımlılık okları **hep aşağı** bakar:
+Bağımlılık okları **hep aşağı** bakar: giriş bandı (`lib.rs`, tepsi, menü,
+`AppState`, arka plan döngüleri) → IPC yüzeyi `commands/` → alan modülleri
+(`ops`, `inventory`, `generator`, `manifest`, `certs`, …) → platform (`engine`,
+`runner`, `pty`, `git`, …) → temel parçalar (`error`, `events`, `progress`, …).
+Diyagram [ARCHITECTURE.md §3.1](ARCHITECTURE.md#31-layers) içindedir.
 
-```text
-  entry        2.0k   lib.rs, main.rs, menü, tepsi
-      ▼
-  commands.rs 14.9k   IPC yüzeyi: 348 komut — doğrulama ve orkestrasyon
-      ▼
-  domain      89.7k   107 modül: generator, manifest, certs, hosts, mail,
-      ▼               xdebug, profile, worktree, policy, audit… (Tauri tipi yok)
-  platform     6.6k   engine (Docker), runner, elevate, pty, watcher, git
-      ▼
-  primitives   2.3k   error, events, progress, inflight, logging, contracts
-```
-
-`commands.rs` `AppHandle`'dan bahseden **tek** dosyadır. Altındaki her şey
-testten, `diagnose` örneğinden ve MCP yüzeyinden — uygulama çalışmadan —
-çağrılabilir.
+`tauri::` ya da `AppHandle` adını anan **tek** kod komut katmanı ve giriş
+bandıdır; başka bir modül anarsa `architecture_claims.rs` derlemeyi düşürür.
+Altındaki her şey testten, `diagnose` örneğinden, `stackvo`'dan ve MCP
+yüzeyinden — uygulama çalışmadan — çağrılabilir.
 
 ### Ön yüz düzeni
 
-```text
-src/
-  views/          9 sayfa, rota başına bir tane
-  components/     ortak bileşenler + project/ (45 panel) ve settings/ (23 panel)
-  composables/    18 dosya: durum ve sınır çağrıları, markup yok
-  stores/         Pinia: app, appearance, inventory, metrics, operations
-  lib/            ipc.js (üretilen istemci), format, events
-  i18n/           en.js, tr.js
-```
-
 Kural: **sayfa panelleri birleştirir, panel markup'a sahiptir, composable duruma
-sahiptir ve yalnızca composable `api` ile konuşur.**
+sahiptir ve yalnızca composable `api` ile konuşur.** Bunu ESLint tutar — hiçbir
+`.vue` dosyası `@/lib/ipc`'yi içe aktaramaz — bu yüzden her çağrı
+`src/composables/` altındaki bir composable'dan ya da bir store'dan geçer;
+tercihler yalnızca `src/stores/prefs.js` üzerinden. Proje sayfası bir bölümün
+panellerini o bölüm ilk açıldığında yükler, Ayarlar da bir grubunkileri. Düzen
+[ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-shape) içindedir.
 
 ### Neden konteyner değil de masaüstü uygulaması?
 

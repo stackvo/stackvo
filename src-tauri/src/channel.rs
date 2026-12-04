@@ -191,7 +191,7 @@ impl Channel {
 /// unreadable, absent or unknown is stable — the direction in which a wrong
 /// answer costs a pre-release nobody asked for rather than an update.
 pub fn preferred() -> Channel {
-    crate::commands::prefs_get()
+    crate::prefs::read()
         .ok()
         .and_then(|prefs| {
             prefs
@@ -243,14 +243,16 @@ pub fn apply(updater: &mut serde_json::Value, wanted: Channel) -> Vec<String> {
 /// Choose this launch's endpoint list from the stored preference.
 ///
 /// Called on the `Context` before `tauri::Builder::run`, which is the only
-/// moment the plugin's configuration can still be changed. A change to the
+/// moment the plugin's configuration can still be changed. Handed the
+/// configuration's plugin table (`config.plugins.0`) rather than the whole
+/// Tauri `Config`, so this module names no Tauri type. A change to the
 /// preference therefore takes effect at the next launch, and the settings
 /// screen says so; until then the check keeps asking the list this launch
 /// chose, which in both directions is a safe list — see
 /// [`Channel::accepts`].
-pub fn configure(config: &mut tauri::Config) {
+pub fn configure(plugins: &mut std::collections::HashMap<String, serde_json::Value>) {
     let wanted = preferred();
-    let Some(updater) = config.plugins.0.get_mut("updater") else {
+    let Some(updater) = plugins.get_mut("updater") else {
         return;
     };
     let list = apply(updater, wanted);
@@ -481,7 +483,7 @@ pub fn install_id() -> String {
     // next time, the install lands in a different bucket, and the only
     // consequence is that a staged rollout treats it as a new install. Failing
     // the update check over it would be worse than the thing it protects.
-    let _ = std::fs::write(&path, &fresh);
+    let _ = crate::atomic::write(&path, &fresh);
     fresh
 }
 

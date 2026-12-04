@@ -134,16 +134,26 @@ fn the_editor_overlay_is_layered_into_every_compose_command() {
          ones StackVo starts."
     );
 
-    // Named rather than called: `overlay_files` layers each overlay through one
-    // macro, so the syncs appear as `crate::editor::sync` with no arguments.
-    // What is being checked has not changed — that the overlay is in the chain,
-    // and where in it.
-    let editor = source.find("crate::editor::sync").expect(
-        "the compose chain still layers the editor overlay — without it the volume \
-         is written to a file nothing passes to compose",
+    assert!(
+        source.contains("crate::overlay::LAYERS"),
+        "overlay_files no longer walks the overlay registry, so the order checked \
+         below is not the order compose receives"
     );
+
+    // The chain itself lives in `overlay.rs`: `overlay_files` walks
+    // `overlay::LAYERS` without naming any module, and each entry there names
+    // its module's `ComposeOverlay`. What is being checked has not changed —
+    // that the overlay is in the chain, and where in it.
+    let path = repo_root().join("src-tauri/src/overlay.rs");
+    let source = std::fs::read_to_string(&path).expect("overlay.rs");
+    let editor = source
+        .find("layer::<crate::editor::ComposeOverlay>")
+        .expect(
+            "the compose chain still layers the editor overlay — without it the volume \
+         is written to a file nothing passes to compose",
+        );
     let devserver = source
-        .find("crate::devserver::sync")
+        .find("layer::<crate::devserver::ComposeOverlay>")
         .expect("the dev server overlay is still layered");
 
     assert!(

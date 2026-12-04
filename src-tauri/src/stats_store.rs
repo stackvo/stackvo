@@ -115,10 +115,7 @@ pub fn save_to(path: &Path, series: &StatsHistory) -> Result<()> {
 
 /// The current wall clock in unix seconds, the way the sampler stamps a sample.
 pub fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::crash::now_secs() as u64
 }
 
 #[cfg(test)]

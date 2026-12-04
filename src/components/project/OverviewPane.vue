@@ -1,9 +1,10 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { useCopyTick } from '@/composables/useCopyTick';
 import { useOperationsStore } from '@/stores/operations';
+import { useProjectActions } from '@/composables/useProjectActions';
+import { useProjectVerify } from '@/composables/useProjectVerify';
 import PaneHeader from '@/components/PaneHeader.vue';
 
 /**
@@ -56,33 +57,22 @@ const containerPath = computed(() =>
  * with nothing when everything matched would leave the reader unable to tell
  * "it checked and I am fine" from "it did not check".
  */
-const verification = ref(null);
-const verifying = ref(false);
-const verifyError = ref(null);
-
-async function verify() {
-  verifying.value = true;
-  verifyError.value = null;
-  try {
-    verification.value = await api.projectVerify(props.project.name);
-  } catch (e) {
-    verification.value = null;
-    verifyError.value = e;
-  } finally {
-    verifying.value = false;
-  }
-}
+const {
+  verification,
+  verifying,
+  verifyError,
+  locking,
+  locked,
+  lockError,
+  verify,
+  lock,
+  reset,
+  repairs,
+  openInBrowser,
+} = useProjectVerify(computed(() => props.project?.name));
 
 // A result about one project must not stay on screen for the next one.
-watch(
-  () => props.project?.name,
-  () => {
-    verification.value = null;
-    verifyError.value = null;
-    locked.value = null;
-    lockError.value = null;
-  }
-);
+watch(() => props.project?.name, reset);
 
 /**
  * Write down what this project is actually running against.
@@ -95,28 +85,9 @@ watch(
  * Never automatic. A lock the app refreshed on its own would record whatever
  * the machine drifted to, so it would always agree with the machine and could
  * never disagree with it.
+ *
+ * `lock` lives in `useProjectVerify`, beside `verify`, for that reason.
  */
-const locking = ref(false);
-const locked = ref(null);
-const lockError = ref(null);
-
-async function lock() {
-  locking.value = true;
-  lockError.value = null;
-  try {
-    locked.value = await api.projectLock(props.project.name);
-    // Re-asked immediately, because the answer has changed: every declared
-    // service the lock now names is checked against a version rather than
-    // against presence. Showing the old verification beside a new lock would be
-    // showing two answers to one question.
-    if (verification.value) await verify();
-  } catch (e) {
-    locked.value = null;
-    lockError.value = e;
-  } finally {
-    locking.value = false;
-  }
-}
 
 const CHECK_STATE = { ok: 'success', missing: 'error', different: 'warning', unknown: 'info' };
 
@@ -142,20 +113,20 @@ const ops = useOperationsStore();
 const REMOVE = {
   label: 'remove',
   icon: 'mdi-minus-circle-outline',
-  run: (project, check) => api.doctorDropExtension(project.name, check.subject),
+  run: (project, check) => repairs.dropExtension(project.name, check.subject),
 };
 const REGENERATE = {
   label: 'regenerate',
   icon: 'mdi-refresh',
   long: 'projects',
-  run: () => api.generateRun('projects'),
+  run: () => repairs.regenerate(),
 };
 const REPAIRS = {
   built: {
     label: 'build',
     icon: 'mdi-hammer-wrench',
     long: 'project',
-    run: (project) => api.projectBuild(project.name),
+    run: (project) => repairs.build(project.name),
   },
   generated: REGENERATE,
   context: REGENERATE,
@@ -169,12 +140,12 @@ const REPAIRS = {
     // Only when the report resolved the constraint to a version: a `^8`
     // comes back unknown with no target, and there is nothing to write.
     when: (check) => Boolean(check.target),
-    run: (project, check) => api.projectPhpSet(project.name, { version: check.target }),
+    run: (project, check) => repairs.phpSet(project.name, { version: check.target }),
   },
   phpExtension: {
     label: 'addExtension',
     icon: 'mdi-plus-circle-outline',
-    run: (project, check) => api.projectPhpSet(project.name, { addExtensions: [check.subject] }),
+    run: (project, check) => repairs.phpSet(project.name, { addExtensions: [check.subject] }),
   },
   phpSupported: { label: 'settings', icon: 'mdi-tune-variant', run: () => emit('settings') },
   domain: { label: 'hosts', icon: 'mdi-dns-outline', run: () => emit('fixHosts') },
@@ -191,6 +162,7 @@ const rowKey = (check) => `${check.id}:${check.subject}`;
 /** The row whose repair is running; one at a time, because two can share a cause. */
 const repairing = ref(null);
 const repairError = ref(null);
+const projectActions = useProjectActions(repairError);
 
 // The long repairs are busy on a subject the operations store tracks.
 const longBusy = computed(() => ops.isBusy(props.project?.name) || ops.isBusy('projects'));
@@ -200,15 +172,18 @@ async function repair(check) {
   if (!act) return;
   repairing.value = rowKey(check);
   repairError.value = null;
+  if (act.long) {
+    // Returns on start. Marked busy before the call rather than waiting for
+    // the start event, so the button cannot be pressed twice in the round
+    // trip; the falling edge of the flag re-asks the report and clears the row.
+    const subject = act.long === 'project' ? props.project.name : 'projects';
+    if (!(await projectActions.act(subject, () => act.run(props.project, check)))) {
+      repairing.value = null;
+    }
+    return;
+  }
   try {
     const answer = await act.run(props.project, check);
-    if (act.long) {
-      // Returned on start. Marked here rather than waiting for the start
-      // event, so the button cannot be pressed twice in the round trip; the
-      // falling edge of the flag re-asks the report and clears the row.
-      ops.markBusy(act.long === 'project' ? props.project.name : 'projects', true);
-      return;
-    }
     if (answer && Array.isArray(answer.checks)) {
       // The write half comes back with the report already re-run.
       verification.value = answer;
@@ -258,7 +233,7 @@ const CHECK_ICON = {
             v-if="httpUrl"
             type="button"
             class="field-link"
-            @click="project.domainConfigured && api.openInBrowser(httpsUrl)"
+            @click="project.domainConfigured && openInBrowser(httpsUrl)"
           >
             {{ project.domain }}
           </button>
@@ -311,7 +286,7 @@ const CHECK_ICON = {
             v-if="httpUrl"
             type="button"
             class="field-link"
-            @click="project.domainConfigured && api.openInBrowser(httpUrl)"
+            @click="project.domainConfigured && openInBrowser(httpUrl)"
           >
             {{ httpUrl }}
           </button>
@@ -374,7 +349,7 @@ const CHECK_ICON = {
             v-if="httpsUrl"
             type="button"
             class="field-link"
-            @click="project.domainConfigured && api.openInBrowser(httpsUrl)"
+            @click="project.domainConfigured && openInBrowser(httpsUrl)"
           >
             {{ httpsUrl }}
           </button>

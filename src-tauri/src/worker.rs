@@ -25,6 +25,9 @@ use std::path::Path;
 /// Sidecar containers are `stackvo-worker-<project>-<kind>`.
 pub const ID_PREFIX: &str = "worker-";
 
+/// The family every worker sidecar belongs to.
+pub const SIDECAR: crate::engine::Sidecar = crate::engine::Sidecar { prefix: ID_PREFIX };
+
 /// One worker kind this project could run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -153,13 +156,13 @@ impl Kind {
 
 /// The engine-facing id of one worker sidecar.
 pub fn container_id(project: &str, kind: Kind) -> String {
-    format!("{ID_PREFIX}{project}-{}", kind.as_str())
+    SIDECAR.id(&format!("{project}-{}", kind.as_str()))
 }
 
 /// `worker-<project>-<kind>` back into its parts. The kind is matched as a
 /// suffix because project names may themselves contain `-`.
 pub fn parse_id(id: &str) -> Option<(String, Kind)> {
-    let rest = id.strip_prefix(ID_PREFIX)?;
+    let rest = SIDECAR.rest(id)?;
     for kind in Kind::ALL {
         if let Some(project) = rest.strip_suffix(&format!("-{}", kind.as_str())) {
             if !project.is_empty() {
@@ -239,10 +242,9 @@ pub struct WorkerStatus {
 
 /// Every worker sidecar the engine knows about.
 pub async fn status_all() -> crate::error::Result<Vec<WorkerStatus>> {
-    let containers = crate::engine::stackvo_containers().await?;
     let mut out = Vec::new();
 
-    for (id, info) in containers {
+    for (id, _, info) in SIDECAR.containers().await? {
         let Some((project, kind)) = parse_id(&id) else {
             continue;
         };
@@ -298,7 +300,7 @@ pub fn run_args(
         "run",
         "-d",
         "--name",
-        &format!("stackvo-{}", container_id(project, kind)),
+        &crate::engine::container_name(&container_id(project, kind)),
         "--network",
         network,
         "--restart",

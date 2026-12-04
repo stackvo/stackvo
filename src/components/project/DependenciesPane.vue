@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useDependencies } from '@/composables/useDependencies';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -26,40 +26,9 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const report = ref(null);
-const error = ref(null);
-const reading = ref(false);
-const asking = ref(false);
-
-const advisories = computed(() => report.value?.advisories ?? null);
-const hosts = computed(() => Object.entries(report.value?.hosts ?? {}));
-
-async function read() {
-  reading.value = true;
-  error.value = null;
-  try {
-    report.value = await api.depsReport(props.name);
-  } catch (e) {
-    report.value = null;
-    error.value = e;
-  } finally {
-    reading.value = false;
-  }
-}
-
-async function ask() {
-  asking.value = true;
-  error.value = null;
-  try {
-    report.value = await api.depsAdvisories(props.name);
-  } catch (e) {
-    // The local half stays on screen. A failed query must not read as a clean
-    // result, and `advisories` staying null is exactly what says "nobody asked".
-    error.value = e;
-  } finally {
-    asking.value = false;
-  }
-}
+const { report, error, reading, asking, advisories, hosts, read, ask } = useDependencies(
+  toRef(props, 'name')
+);
 
 watch(
   () => props.name,

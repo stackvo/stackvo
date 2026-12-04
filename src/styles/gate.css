@@ -1,0 +1,42 @@
+/* The frame the full-window gates share: the requirements card and the
+ * first-run setup. Pulled in by each with `<style scoped src>`, so it is
+ * scoped to the component like the rules it replaced — `.step` and `.brand`
+ * are names other pages use for other things.
+ *
+ * Centred with `margin: auto` rather than `align-items: center`, which clips
+ * the top of a flex child taller than its container instead of letting it
+ * scroll — and these cards grow with the number of steps. */
+.gate {
+  display: flex;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 32px 24px;
+  box-sizing: border-box;
+}
+
+.gate-inner {
+  margin: auto;
+  width: 100%;
+  max-width: 560px;
+}
+
+/* The wordmark lives in the app bar, which is not on screen here. A window
+   with no chrome and no logo does not say whose it is. */
+.brand {
+  font-size: 2rem;
+  line-height: 1.2;
+  text-align: center;
+  letter-spacing: -0.5px;
+  margin-bottom: 20px;
+}
+
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.step + .step {
+  border-top: thin solid rgba(var(--v-border-color), calc(var(--v-border-opacity) / 2));
+}

@@ -10,7 +10,7 @@ import PageLayout from '@/components/PageLayout.vue';
 import HostsDialog from '@/components/HostsDialog.vue';
 import LandingCard from '@/components/LandingCard.vue';
 import UsageToday from '@/components/UsageToday.vue';
-import { api, asList } from '@/lib/ipc';
+import { useHostsMissing } from '@/composables/useHostsMissing';
 import { bytes, bytesPerSecond, percent } from '@/lib/format';
 
 const { t } = useI18n();
@@ -18,6 +18,7 @@ const theme = useTheme();
 const app = useAppStore();
 const metrics = useMetricsStore();
 const inventory = useInventoryStore();
+const hosts = useHostsMissing();
 
 const stats = computed(() => metrics.stats);
 const loading = computed(() => !metrics.stats);
@@ -171,11 +172,7 @@ const missingDomainsLabel = computed(() => {
 });
 
 async function refreshMissing() {
-  try {
-    missingDomains.value = asList(await api.hostsMissing());
-  } catch {
-    missingDomains.value = [];
-  }
+  missingDomains.value = await hosts.all();
 }
 
 async function refreshAll() {
@@ -426,7 +423,7 @@ onMounted(() => {
             <div class="flex-grow-1 d-flex flex-column justify-center">
               <v-sparkline
                 :model-value="cpuHistory"
-                :gradient="['#4CAF50', '#4CAF50']"
+                :gradient="[colors.success, colors.success]"
                 line-width="2"
                 smooth="8"
                 auto-draw
@@ -610,7 +607,7 @@ onMounted(() => {
                 </div>
                 <v-sparkline
                   :model-value="readHistory"
-                  :gradient="['#2196F3', '#2196F3']"
+                  :gradient="[colors.info, colors.info]"
                   line-width="2"
                   smooth="8"
                   fill
@@ -624,7 +621,7 @@ onMounted(() => {
                 </div>
                 <v-sparkline
                   :model-value="writeHistory"
-                  :gradient="['#FF5252', '#FF5252']"
+                  :gradient="[colors.error, colors.error]"
                   line-width="2"
                   smooth="8"
                   fill
@@ -670,7 +667,7 @@ onMounted(() => {
                 </div>
                 <v-sparkline
                   :model-value="rxHistory"
-                  :gradient="['#4CAF50', '#4CAF50']"
+                  :gradient="[colors.success, colors.success]"
                   line-width="2"
                   smooth="8"
                   fill
@@ -684,7 +681,7 @@ onMounted(() => {
                 </div>
                 <v-sparkline
                   :model-value="txHistory"
-                  :gradient="['#FB8C00', '#FB8C00']"
+                  :gradient="[colors.warning, colors.warning]"
                   line-width="2"
                   smooth="8"
                   fill

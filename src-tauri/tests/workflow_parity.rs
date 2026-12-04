@@ -83,14 +83,36 @@ fn apt_packages(workflow: &str) -> BTreeSet<String> {
 
         let more = body.ends_with('\\');
         for word in body.trim_end_matches('\\').split_whitespace() {
-            if word.starts_with('-') {
-                continue; // -y, and any other flag
+            if word.starts_with('-') || word.starts_with('$') {
+                continue; // -y, any other flag, and the composite's `$EXTRA`
             }
             found.insert(word.to_string());
         }
         collecting = more;
     }
 
+    found
+}
+
+/// The shared setup every building job calls, where the base list now lives.
+const SETUP_ACTION: &str = ".github/actions/setup-stackvo/action.yml";
+
+/// Every package one job installs: its own `apt-get install` lines, plus — when
+/// it calls the setup action without `linux-deps: 'false'` — the action's base
+/// list and the job's `linux-packages:`. Reading the job alone stopped being
+/// enough when the base list moved into the action; a check that only saw the
+/// job's text would find nothing and call that parity.
+fn job_packages(job: &str) -> BTreeSet<String> {
+    let mut found = apt_packages(job);
+    if job.contains("uses: ./.github/actions/setup-stackvo") && !job.contains("linux-deps: 'false'")
+    {
+        found.extend(apt_packages(&read(SETUP_ACTION)));
+        for line in job.lines() {
+            if let Some(extra) = line.trim().strip_prefix("linux-packages:") {
+                found.extend(extra.split_whitespace().map(str::to_string));
+            }
+        }
+    }
     found
 }
 
@@ -143,8 +165,8 @@ fn suite_job(workflow: &str) -> String {
 /// The release runs the suite in at least the environment CI proves green.
 #[test]
 fn the_release_installs_every_linux_package_ci_installs() {
-    let ci = apt_packages(&suite_job(&read(".github/workflows/ci.yml")));
-    let release = apt_packages(&suite_job(&read(".github/workflows/release.yml")));
+    let ci = job_packages(&suite_job(&read(".github/workflows/ci.yml")));
+    let release = job_packages(&suite_job(&read(".github/workflows/release.yml")));
 
     assert!(
         ci.len() > 3,
@@ -183,7 +205,7 @@ fn the_release_installs_every_linux_package_ci_installs() {
 /// `cargo-xwin`, none of which a runner needs.
 #[test]
 fn the_local_container_installs_every_linux_package_the_release_installs() {
-    let release = apt_packages(&suite_job(&read(".github/workflows/release.yml")));
+    let release = job_packages(&suite_job(&read(".github/workflows/release.yml")));
     let image = apt_packages(&read("tools/linux/Dockerfile"));
 
     assert!(
@@ -217,8 +239,8 @@ fn the_local_container_installs_every_linux_package_the_release_installs() {
 /// that nobody is watching.
 #[test]
 fn the_nightly_installs_every_linux_package_ci_installs() {
-    let ci = apt_packages(&suite_job(&read(".github/workflows/ci.yml")));
-    let nightly = apt_packages(&suite_job(&read(".github/workflows/nightly.yml")));
+    let ci = job_packages(&suite_job(&read(".github/workflows/ci.yml")));
+    let nightly = job_packages(&suite_job(&read(".github/workflows/nightly.yml")));
 
     assert!(
         ci.len() > 3,

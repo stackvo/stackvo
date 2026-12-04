@@ -2,7 +2,7 @@
 import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppStore } from '@/stores/app';
-import { api } from '@/lib/ipc';
+import { useOpener } from '@/composables/useOpener';
 import { useStackPreset, useGeneratorCheck } from '@/composables/useStackPreset';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import TemplateOverridesPane from '@/components/settings/TemplateOverridesPane.vue';
@@ -22,6 +22,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
  */
 const { t } = useI18n();
 const app = useAppStore();
+const { openFolder } = useOpener();
 
 defineProps({
   /** True while the view is running a compose verb. */
@@ -120,7 +121,7 @@ onMounted(loadPreset);
         size="small"
         variant="text"
         prepend-icon="mdi-open-in-new"
-        @click="api.openFolder(app.workspace.projectsDir)"
+        @click="openFolder(app.workspace.projectsDir)"
       >
         {{ t('projects.openFolder') }}
       </v-btn>
@@ -142,7 +143,7 @@ onMounted(loadPreset);
       variant="text"
       class="mt-2 ml-n2"
       prepend-icon="mdi-open-in-new"
-      @click="api.openFolder(app.workspace.root)"
+      @click="openFolder(app.workspace.root)"
     >
       {{ t('projects.openFolder') }}
     </v-btn>

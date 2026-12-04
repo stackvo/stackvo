@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
 import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import InstanceCreateDialog from '@/components/InstanceCreateDialog.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The form that exists for one failure.
@@ -19,9 +17,7 @@ import InstanceCreateDialog from '@/components/InstanceCreateDialog.vue';
 
 const api = vi.hoisted(() => ({ instancePlan: vi.fn() }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
-
-const vuetify = createVuetify({ components, directives });
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
 const PLAN = {
   id: 'mysql-8-0',
@@ -68,7 +64,7 @@ function mountDialog() {
             :model-value="true" />
         </v-app>`,
     },
-    { attachTo: document.body, global: { plugins: [vuetify, i18n] } }
+    { attachTo: document.body, global: globalOptions() }
   );
 }
 

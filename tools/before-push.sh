@@ -146,7 +146,6 @@ step "front end · lint"     npm run --silent lint
 step "front end · tests"    npm run --silent test:js
 step "types · generated"    npm run --silent types:check
 step "types · compile"      npm run --silent types:tsc
-step "contracts · fixture"  npm run --silent test:js -- tests/validate-contracts.spec.js
 step "contracts · tree"     node tools/validate-contracts.mjs --allow-no-manifests
 step "front end · build"    npm run --silent build
 # Three gates CI runs and this script did not, which is how three separate
@@ -164,7 +163,8 @@ step "front end · bundle"   npm run --silent bundle:budget
 # its stale resolution back, and the commit took the file along. The hook said
 # "supply · deny FAILED, supply · notice FAILED" and the person read it as the
 # hook being difficult. This says which crates, what happened, and the one
-# line that fixes it. `tools/lock-downgrades.mjs` has the full account.
+# line that fixes it. `tools/lock-downgrades.mjs` has the full account. CI's
+# `supply chain` job runs it too, against the previous commit.
 step "lock · no downgrade"  node tools/lock-downgrades.mjs
 supply_step "supply · audit" npm audit --omit=dev --audit-level=moderate
 supply_step "supply · deny"  bash -c 'cd src-tauri && cargo deny check'

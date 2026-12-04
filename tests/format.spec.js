@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { bytes, bytesPerSecond, percent, duration, loadColor } from '@/lib/format';
+import { describe, it, expect, afterEach } from 'vitest';
+import { bytes, bytesPerSecond, percent, duration, loadColor, date, time } from '@/lib/format';
+import { i18n } from '@/i18n';
 
 /**
  * Every one of these functions is fed values that come from Docker or from the
@@ -95,5 +96,45 @@ describe('loadColor', () => {
   it('accepts caller-supplied thresholds', () => {
     expect(loadColor(50, { warn: 40, danger: 60 })).toBe('warning');
     expect(loadColor(70, { warn: 40, danger: 60 })).toBe('error');
+  });
+});
+
+/**
+ * Dates follow the language picked in the app. `toLocaleString()` with no
+ * argument answers in the WebView's locale, so a Turkish screen showed dates
+ * in whatever the machine was set to.
+ */
+describe('date and time', () => {
+  const at = new Date(Date.UTC(2026, 11, 3, 14, 5, 9));
+  const original = i18n.global.locale.value;
+  afterEach(() => {
+    i18n.global.locale.value = original;
+  });
+
+  it('formats in the app locale, not the system one', () => {
+    i18n.global.locale.value = 'tr';
+    expect(date(at)).toBe(at.toLocaleString('tr'));
+    expect(date(at, 'date')).toBe(at.toLocaleDateString('tr'));
+    expect(time(at)).toBe(at.toLocaleTimeString('tr'));
+
+    i18n.global.locale.value = 'en';
+    expect(date(at)).toBe(at.toLocaleString('en'));
+  });
+
+  it('takes epoch milliseconds and strings as well as dates', () => {
+    expect(date(at.getTime())).toBe(date(at));
+    expect(date(at.toISOString())).toBe(date(at));
+  });
+
+  it('passes options through for a custom shape', () => {
+    i18n.global.locale.value = 'en';
+    expect(date(at, { weekday: 'short' })).toBe(at.toLocaleString('en', { weekday: 'short' }));
+  });
+
+  it('shows a dash for nothing and the raw value for something unreadable', () => {
+    expect(date(null)).toBe('—');
+    expect(date(undefined)).toBe('—');
+    expect(date('')).toBe('—');
+    expect(date('yesterday-ish')).toBe('yesterday-ish');
   });
 });

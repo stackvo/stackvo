@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
 import { api, asList } from '@/lib/ipc';
+import { usePolling } from '@/composables/usePolling';
 
 /**
  * One container's live resource use, and the two hours of history behind it.
@@ -25,7 +26,24 @@ export function useContainerStats(t) {
   const history = ref([]);
   const cpuSeries = ref([]);
 
-  let timer = null;
+  /** The container being polled, or null. A sample for any other is dropped. */
+  let polled = null;
+
+  const poller = usePolling(
+    async () => {
+      const container = polled;
+      try {
+        const sample = await api.containerStats(container);
+        if (container !== polled) return;
+        stats.value = sample;
+        cpuSeries.value = [...cpuSeries.value, sample.cpuPercent].slice(-SERIES_LENGTH);
+      } catch {
+        if (container === polled) stats.value = null;
+      }
+    },
+    STATS_INTERVAL,
+    { immediate: true }
+  );
 
   /**
    * The two slices, without their colours.
@@ -114,22 +132,13 @@ export function useContainerStats(t) {
       stats.value = null;
       return;
     }
-
-    const tick = async () => {
-      try {
-        stats.value = await api.containerStats(container);
-        cpuSeries.value = [...cpuSeries.value, stats.value.cpuPercent].slice(-SERIES_LENGTH);
-      } catch {
-        stats.value = null;
-      }
-    };
-    tick();
-    timer = setInterval(tick, STATS_INTERVAL);
+    polled = container;
+    poller.start();
   }
 
   function stop() {
-    clearInterval(timer);
-    timer = null;
+    poller.stop();
+    polled = null;
   }
 
   return {

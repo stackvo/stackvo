@@ -84,6 +84,17 @@ pub fn config() -> Option<PathBuf> {
     Some(dirs::config_dir()?.join(name()))
 }
 
+/// The user's home directory. On Windows `%USERPROFILE%` wins: `dirs::home_dir()`
+/// asks for `FOLDERID_Profile` instead, and the two differ exactly where it
+/// matters — a redirected profile, a service, a test that owns its own home.
+pub fn home() -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(profile));
+    }
+    dirs::home_dir()
+}
+
 /// Where the rotating log files live.
 ///
 /// Deliberately not `config()`: those are things the user chose and would want
@@ -95,7 +106,7 @@ pub fn config() -> Option<PathBuf> {
 pub fn logs() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
-        Some(dirs::home_dir()?.join("Library").join("Logs").join(name()))
+        Some(home()?.join("Library").join("Logs").join(name()))
     }
     #[cfg(target_os = "windows")]
     {

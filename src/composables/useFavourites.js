@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue';
-import { api, asList } from '@/lib/ipc';
+import { asList } from '@/lib/ipc';
+import { usePrefsStore } from '@/stores/prefs';
 
 /**
  * Projects somebody pinned to the top of the list.
@@ -21,22 +22,23 @@ import { api, asList } from '@/lib/ipc';
  * The starred ones move to the top; nothing is hidden. A list that hid the rest
  * would be a mode somebody can get stuck in — the inventory store already makes
  * a point of not hiding broken projects, and this follows it.
+ *
+ * The file is read and written through the prefs store, which owns it: the
+ * list here is this page's working copy, so a star can redraw before the write
+ * lands.
  */
 export function useFavourites() {
+  const file = usePrefsStore();
   const names = ref([]);
   const loaded = ref(false);
 
   async function load() {
-    try {
-      const prefs = await api.prefsGet();
-      // Only strings: the file is editable by hand, and a number in there would
-      // otherwise become a name nothing matches and nobody can remove.
-      names.value = asList(prefs?.favourites).filter((n) => typeof n === 'string');
-    } catch {
-      names.value = [];
-    } finally {
-      loaded.value = true;
-    }
+    // Never rejects: a file that cannot be read answers as an empty one.
+    const prefs = await file.load();
+    // Only strings: the file is editable by hand, and a number in there would
+    // otherwise become a name nothing matches and nobody can remove.
+    names.value = asList(prefs?.favourites).filter((n) => typeof n === 'string');
+    loaded.value = true;
   }
 
   const isFavourite = (name) => names.value.includes(name);
@@ -49,7 +51,7 @@ export function useFavourites() {
     // file write to redraw it makes the button feel broken.
     names.value = next;
     try {
-      await api.prefsSet({ favourites: next });
+      await file.set({ favourites: next });
     } catch {
       // Put it back rather than leaving the screen claiming something the file
       // does not say.

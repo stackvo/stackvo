@@ -1,15 +1,18 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useDisplay } from 'vuetify';
-import { api, asList } from '@/lib/ipc';
-import { listenAll } from '@/lib/events';
 import { bytes, duration, percent } from '@/lib/format';
-import { useCopyTick } from '@/composables/useCopyTick';
+import { useDbBackup } from '@/composables/useDbBackup';
+import { useMailbox } from '@/composables/useMailbox';
+import { useOpener } from '@/composables/useOpener';
+import { useServiceConnection, credentialIcon } from '@/composables/useServiceConnection';
+import { useServiceContainer } from '@/composables/useServiceContainer';
 import SideSheet from '@/components/SideSheet.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import LogView from '@/components/LogView.vue';
-
+import MailInbox from '@/components/MailInbox.vue';
+import ServiceBackupSection from '@/components/ServiceBackupSection.vue';
 /**
  * Everything the services table knows about one service, in a side sheet.
  *
@@ -28,7 +31,6 @@ const emit = defineEmits(['update:modelValue']);
 
 const { t } = useI18n();
 const display = useDisplay();
-const { copied, copy } = useCopyTick();
 
 /**
  * Sized against the window rather than in fixed pixels, unlike the other
@@ -76,10 +78,12 @@ const status = computed(() => {
  */
 const tab = ref('detail');
 
-/** Container inspection: networks, gateway, address, mounts. */
-const details = ref(null);
-const loading = ref(false);
+/** Every section's refusal, on the one line the sheet shows. */
 const error = ref(null);
+
+/** Container inspection: networks, gateway, address, mounts — and live stats. */
+const { details, loading, stats, inspect, loadStats, openTerminal } = useServiceContainer(error);
+const { openInBrowser } = useOpener();
 
 /**
  * Now, but only while the sheet is open.
@@ -167,201 +171,23 @@ const runtimeRows = computed(() => {
   ].filter(Boolean);
 });
 
-/** Values revealed by an explicit click, keyed by their `.env` name. */
-const revealed = ref({});
-
-async function load(service) {
-  details.value = null;
-  error.value = null;
-  revealed.value = {};
-  if (!service?.built) return;
-
-  loading.value = true;
-  try {
-    details.value = await api.containerInspect(service.id);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-/**
- * Open the container in the terminal chosen in Settings.
- *
- * `terminal_open_external` reads `terminalApp` from preferences and falls back
- * to the platform default, so the choice made once in Settings is the one used
- * here — no second picker, no in-app terminal panel stacked on the sheet.
- */
-async function openTerminal() {
-  error.value = null;
-  try {
-    await api.terminalOpenExternal({ kind: 'container', name: props.service.containerName });
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-const isRevealed = (credential) => revealed.value[credential.envKey] !== undefined;
-
-/**
- * Show a masked value, or put it back.
- *
- * Hiding drops the value rather than parking it out of sight, so what the
- * component holds is exactly what is on screen. Showing it again is another
- * read of a local file, which costs nothing.
- */
-async function toggleReveal(credential) {
-  if (isRevealed(credential)) {
-    const next = { ...revealed.value };
-    delete next[credential.envKey];
-    revealed.value = next;
-    return;
-  }
-
-  try {
-    // Keyed on `envKey` because that is what the row is keyed on, but asked for
-    // by `key`: the boundary dispatches to the instance table or to `.env`, and
-    // an instance's setting is called `ROOT_PASSWORD` there. Asking with the
-    // `.env` spelling is what made the eye answer "not set in .env" over a
-    // password a migrated workspace does have.
-    revealed.value = {
-      ...revealed.value,
-      [credential.envKey]: await api.serviceReveal(props.service.id, credential.key),
-    };
-  } catch (e) {
-    error.value = e;
-  }
-}
-
 // ---------------------------------------------------- connection strings
 
-/**
- * The two addresses this service answers on, or null when it has none.
- *
- * Null is the normal answer for most rows — an admin UI is opened at its
- * domain, which is a row above — so the whole section is hidden rather than
- * shown empty.
- */
-const connection = ref(null);
-/** Set once the user has asked for the password; dropped when the sheet moves. */
-const connectionRevealed = ref(false);
-
-async function loadConnection(service, reveal = false) {
-  if (!service) return;
-  try {
-    connection.value = await api.serviceConnection(service.id, reveal);
-    connectionRevealed.value = reveal;
-  } catch (e) {
-    error.value = e;
-    connection.value = null;
-  }
-}
-
-/**
- * The desktop clients on this machine that open this service's kind of address.
- *
- * Empty is the normal answer and the button is hidden for it — most services
- * have no connection string at all, and AMQP or SMTP has one no database client
- * takes. The list is fetched rather than derived from the URI's scheme, because
- * whether a client handles a scheme is a fact about that client: Redis Insight
- * is installed on the machine this was written on and registers only
- * `redisinsight`, so it is not offered for `redis://` and the button would have
- * launched an app that ignores the address it was given.
- */
-const dbClients = ref([]);
-
-async function loadDbClients(service) {
-  if (!service) {
-    dbClients.value = [];
-    return;
-  }
-  try {
-    dbClients.value = await api.serviceDbClients(service.id);
-  } catch {
-    // A picker that cannot be built is a picker that is not shown; the copy
-    // button beside it still works and is what this replaces.
-    dbClients.value = [];
-  }
-}
-
-/**
- * Hand the address over.
- *
- * The password crosses in the string, because one with bullets in it does not
- * connect — the same distinction `copyUri` makes between reading a secret and
- * using one, and this is the second.
- */
-async function openInClient(client) {
-  try {
-    await api.serviceOpenInClient(props.service.id, client ?? '');
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-/**
- * Copy the string that works, while the screen keeps showing bullets.
- *
- * A masked URI on the clipboard is a string that fails to connect, so this
- * fetches the real one — the same deliberate ask the eye makes — and does not
- * put it on screen. Revealing and copying are different intentions: one is "let
- * me read it", the other "let me use it", and only the first belongs in a
- * screenshot.
- */
-async function copyUri(endpoint) {
-  let value = endpoint.uri;
-  if (connection.value?.masked) {
-    try {
-      const live = await api.serviceConnection(props.service.id, true);
-      value = endpoint.key === 'host' ? live?.fromHost?.uri : live?.fromContainer?.uri;
-    } catch (e) {
-      error.value = e;
-      return;
-    }
-  }
-  await copy(value, `uri-${endpoint.key}`);
-}
-
-/**
- * The endpoints in the order they are read, with the label each one needs.
- *
- * The host address comes first because it is the one somebody has open a
- * client for. `fromHost` is null when a running container publishes nothing,
- * and that row is dropped rather than filled with an address that would fail.
- */
-const endpoints = computed(() => {
-  if (!connection.value) return [];
-  return [
-    connection.value.fromHost && {
-      key: 'host',
-      label: t('servicesView.fromHost'),
-      hint: t('servicesView.fromHostHint'),
-      icon: 'mdi-laptop',
-      ...connection.value.fromHost,
-    },
-    {
-      key: 'container',
-      label: t('servicesView.fromContainer'),
-      hint: t('servicesView.fromContainerHint'),
-      icon: 'mdi-docker',
-      ...connection.value.fromContainer,
-    },
-  ].filter(Boolean);
-});
-
-/**
- * The icon a credential gets, from what the key is rather than from a list
- * someone has to maintain per service.
- */
-function credentialIcon(key) {
-  if (/PASSWORD|PASS|SECRET|TOKEN/.test(key)) return { icon: 'mdi-lock', color: 'error' };
-  if (/USER/.test(key)) return { icon: 'mdi-account', color: 'success' };
-  if (/DATABASE|\bDB\b/.test(key)) return { icon: 'mdi-database', color: 'info' };
-  if (/PORT/.test(key)) return { icon: 'mdi-ethernet', color: 'purple' };
-  if (/HOST|SERVER|URL/.test(key)) return { icon: 'mdi-server-network', color: 'primary' };
-  return { icon: 'mdi-information-outline', color: 'grey' };
-}
+/** How a client reaches this service, and its credentials. */
+const serviceConnection = useServiceConnection(() => props.service, error);
+const {
+  copied,
+  revealed,
+  isRevealed,
+  toggleReveal,
+  connection,
+  connectionRevealed,
+  loadConnection,
+  dbClients,
+  openInClient,
+  copyUri,
+  endpoints,
+} = serviceConnection;
 
 /**
  * What upstream says about this version, or null.
@@ -383,31 +209,6 @@ const support = computed(() => {
     date: props.service.eolDate ?? null,
   };
 });
-
-/**
- * Live CPU and memory for this container.
- *
- * `container_stats` has been on the boundary the whole time and no service
- * screen has ever called it. Sampled rather than streamed: the endpoint reads
- * cumulative counters and needs two readings for a percentage, so one call is
- * already two round trips, and a panel that did this every second would cost
- * more than the number is worth. Refreshed on the same clock as uptime.
- */
-const stats = ref(null);
-
-async function loadStats(service) {
-  if (!service?.running) {
-    stats.value = null;
-    return;
-  }
-  try {
-    stats.value = await api.containerStats(service.id);
-  } catch {
-    // A container that stopped between the list and this call is the ordinary
-    // case, and it is not worth a red panel over a detail sheet.
-    stats.value = null;
-  }
-}
 
 /**
  * Which container the logs tab is showing.
@@ -468,308 +269,20 @@ const isLogMount = (mount) => /(^|\/)log/i.test(mount.destination);
 // ------------------------------------------------------------------ mail
 
 /**
- * The inbox, for whichever catcher this checkout has.
- *
- * `mail_status` names the service rather than this matching on "mailhog": the
- * upstream template still installs the unmaintained image, Mailpit is where the
- * ecosystem went, and which one is present is the Rust side's answer.
+ * The inbox, for whichever catcher this checkout has. The tab is offered only
+ * on the service `mail_status` names; `MailInbox` renders it.
  */
-const mail = ref(null);
-const messages = ref([]);
-const mailLoading = ref(false);
-const openMessage = ref(null);
-const body = ref(null);
+const mailbox = useMailbox(error);
+const { status: mail } = mailbox;
 
 const isMailService = computed(
   () => !!mail.value?.available && mail.value.service === props.service?.id
 );
 
-async function loadMail() {
-  mailLoading.value = true;
-  try {
-    mail.value = await api.mailStatus();
-    messages.value = mail.value?.running ? await api.mailMessages(50) : [];
-  } catch (e) {
-    error.value = e;
-    messages.value = [];
-  } finally {
-    mailLoading.value = false;
-  }
-}
-
-// Fetched when a message is opened, not with the list: a body per row would be
-// fifty requests to render a screen showing subjects.
-watch(openMessage, async (id) => {
-  body.value = null;
-  if (!id) return;
-  try {
-    body.value = await api.mailMessage(id);
-  } catch (e) {
-    error.value = e;
-  }
-});
-
-async function clearMail() {
-  const { confirm } = await import('@tauri-apps/plugin-dialog');
-  if (!(await confirm(t('mail.confirmClear'), { title: t('mail.clear'), kind: 'warning' }))) return;
-  try {
-    await api.mailClear();
-    await loadMail();
-  } catch (e) {
-    error.value = e;
-  }
-}
-
 // ---------------------------------------------------------------- backup
 
-/**
- * Backup, for the four services that have a dump tool inside their image.
- *
- * Read from `db_targets` rather than matched on the service name here: which
- * engines are supported is the Rust side's answer, and a second list in the UI
- * is a second thing to update when a fifth engine arrives.
- */
-const dbTargets = ref([]);
-const dbBusy = ref(null);
-const dbLine = ref('');
-const dbResult = ref('');
-
-const dbTarget = computed(() =>
-  dbTargets.value.find((target) => target.service === props.service?.id)
-);
-
-/**
- * A filename that sorts chronologically and is legal on every platform.
- *
- * Colons are not allowed in Windows filenames, so the obvious RFC 3339 spelling
- * would produce a backup that cannot be saved on one of the three platforms
- * this ships to.
- */
-function stamp() {
-  return new Date().toISOString().slice(0, 19).replace(/:/g, '-');
-}
-
-async function dumpDatabase() {
-  const { save } = await import('@tauri-apps/plugin-dialog');
-  const path = await save({
-    defaultPath: `${dbTarget.value.service}-${stamp()}.${dbTarget.value.extension}`,
-  });
-  if (!path) return;
-
-  await runDb('dump', () => api.dbDump(props.service.id, path), path);
-}
-
-/**
- * Restore, with a copy of what is about to be replaced taken first.
- *
- * The net is on by default because a restore is the one operation here with
- * nothing behind it. It is not unconditional, because a database too broken to
- * dump is exactly the one somebody is restoring over — and a net that cannot be
- * lifted would trap them. So the second question is asked **only** when the
- * copy actually fails, which is where it belongs: nobody should have to answer
- * it on the way past a working one.
- */
-async function restoreWithNet(run) {
-  try {
-    return await run(true);
-  } catch (e) {
-    if (!e?.message) throw e;
-    const { confirm } = await import('@tauri-apps/plugin-dialog');
-    const anyway = await confirm(t('db.netFailed', { reason: e.message }), {
-      title: t('db.restore'),
-      kind: 'warning',
-    });
-    if (!anyway) throw e;
-    return run(false);
-  }
-}
-
-async function restoreDatabase() {
-  const { open, confirm } = await import('@tauri-apps/plugin-dialog');
-  const path = await open({ multiple: false, directory: false });
-  if (!path) return;
-
-  // Named, not generic: "are you sure" without saying what gets replaced is a
-  // dialog people learn to click through.
-  const target = dbTarget.value.database ?? props.service.id;
-  const ok = await confirm(t('db.confirmRestore', { db: target }), {
-    title: t('db.restore'),
-    kind: 'warning',
-  });
-  if (!ok) return;
-
-  await restoreWithNet((net) =>
-    runDb('restore', () => api.dbRestore(props.service.id, path, net), path)
-  );
-}
-
-// -------------------------------------------------------------- snapshots
-
-/**
- * Named snapshots, beside the dump-to-a-path buttons above.
- *
- * The difference between the two is worth keeping visible rather than
- * collapsing into one control: a dump goes somewhere the user chose and is
- * theirs to look after, and a snapshot is a name this app remembers and can put
- * back. People want both, and for different reasons.
- */
-const snapshots = ref([]);
-const snapshotName = ref('');
-const snapshotBusy = ref(null);
-
-const serviceSnapshots = computed(() =>
-  snapshots.value.filter((s) => s.service === props.service?.id)
-);
-
-/**
- * Moving this instance's data into another one.
- *
- * The plan is fetched the moment a target is chosen, not when the button is
- * pressed. The whole point of the plan is the sentence "everything in X will be
- * replaced" and the refusal for a pair that cannot work — both of which have to
- * be readable *before* the decision, not reported after it.
- */
-const moveTarget = ref(null);
-const movePlan = ref(null);
-const moveBusy = ref(false);
-
-/**
- * Every other database instance, which is the only set that can be a target.
- *
- * Every one of them, not only the compatible ones. A dropdown that silently
- * omitted Postgres from a MySQL sheet would leave somebody wondering whether it
- * is missing or impossible; listing it and having the plan say why is the
- * answer to both.
- */
-const dbInstances = ref([]);
-const moveTargets = computed(() =>
-  asList(dbInstances.value)
-    .filter((row) => row.id !== props.service?.id)
-    .map((row) => ({
-      value: row.id,
-      title: `${row.id}${row.running ? '' : ' · ' + t('system.stopped')}`,
-    }))
-);
-
-async function loadInstances() {
-  try {
-    dbInstances.value = asList(await api.dbInstances());
-  } catch {
-    // A workspace with no instance table has none, which is not a failure
-    // worth a red panel in a sheet about something else.
-    dbInstances.value = [];
-  }
-}
-
-async function planMove() {
-  movePlan.value = null;
-  if (!moveTarget.value) return;
-  try {
-    movePlan.value = await api.dbMovePlan(props.service.id, moveTarget.value);
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-async function applyMove() {
-  if (!movePlan.value?.possible) return;
-  const { confirm } = await import('@tauri-apps/plugin-dialog');
-  // Named, like every other destructive confirm in this sheet: "are you sure"
-  // without saying what is replaced is a dialog people learn to click through.
-  const ok = await confirm(t('dbMove.confirm', { to: moveTarget.value }), {
-    title: t('dbMove.title'),
-    kind: 'warning',
-  });
-  if (!ok) return;
-
-  moveBusy.value = true;
-  error.value = null;
-  try {
-    const moved = await api.dbMoveApply(props.service.id, moveTarget.value);
-    dbResult.value = t('dbMove.done', { bytes: moved.bytes, to: moved.to });
-  } catch (e) {
-    error.value = e;
-  } finally {
-    moveBusy.value = false;
-  }
-}
-
-async function loadSnapshots() {
-  try {
-    snapshots.value = asList(await api.dbSnapshots());
-  } catch {
-    // A workspace that has never taken one has no directory, which is not a
-    // failure worth a red panel in a sheet about something else.
-    snapshots.value = [];
-  }
-}
-
-async function takeSnapshot() {
-  const name = snapshotName.value.trim();
-  if (!name) return;
-  snapshotBusy.value = 'take';
-  error.value = null;
-  try {
-    await api.dbSnapshotTake(props.service.id, name);
-    snapshotName.value = '';
-    await loadSnapshots();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    snapshotBusy.value = null;
-  }
-}
-
-async function restoreSnapshot(snapshot) {
-  const { confirm } = await import('@tauri-apps/plugin-dialog');
-  const target = dbTarget.value?.database ?? props.service.id;
-  // Named, like the file restore above: "are you sure" without saying what is
-  // replaced is a dialog people learn to click through.
-  const ok = await confirm(t('db.confirmRestore', { db: target }), {
-    title: t('snapshots.restore'),
-    kind: 'warning',
-  });
-  if (!ok) return;
-
-  snapshotBusy.value = snapshot.name;
-  error.value = null;
-  try {
-    await restoreWithNet((net) => api.dbSnapshotRestore(props.service.id, snapshot.name, net));
-    dbResult.value = t('snapshots.restored', { name: snapshot.name });
-  } catch (e) {
-    error.value = e;
-  } finally {
-    snapshotBusy.value = null;
-  }
-}
-
-async function deleteSnapshot(snapshot) {
-  snapshotBusy.value = snapshot.name;
-  error.value = null;
-  try {
-    await api.dbSnapshotDelete(props.service.id, snapshot.name);
-    await loadSnapshots();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    snapshotBusy.value = null;
-  }
-}
-
-async function runDb(action, call, path) {
-  dbBusy.value = action;
-  dbLine.value = '';
-  dbResult.value = '';
-  error.value = null;
-  try {
-    await call();
-    dbResult.value = t(action === 'dump' ? 'db.dumped' : 'db.restored', { path });
-  } catch (e) {
-    error.value = e;
-  } finally {
-    dbBusy.value = null;
-  }
-}
+/** Dump, restore, snapshots and moves; `ServiceBackupSection` renders them. */
+const backup = useDbBackup(() => props.service, error);
 
 // Inspected when a row is opened, not with the list: inspecting twenty
 // containers to render a sheet showing one is nineteen wasted round trips.
@@ -785,47 +298,21 @@ watch(
     tab.value = 'detail';
     // A companion's logs do not follow the sheet to the next service.
     logTarget.value = null;
-    dbLine.value = '';
-    dbResult.value = '';
-    openMessage.value = null;
-    body.value = null;
-    // A revealed password does not follow the sheet to the next service.
-    connection.value = null;
-    connectionRevealed.value = false;
-    dbClients.value = [];
+    mailbox.selected.value = null;
+    mailbox.body.value = null;
     stats.value = null;
     startClock();
-    load(props.service);
+    inspect(props.service);
     loadStats(props.service);
-    loadConnection(props.service);
-    loadDbClients(props.service);
-    loadMail();
-    api.dbTargets().then(
-      (targets) => (dbTargets.value = targets),
-      () => (dbTargets.value = [])
-    );
-    loadSnapshots();
-    loadInstances();
-    // A target chosen for the previous service is meaningless for this one.
-    moveTarget.value = null;
-    movePlan.value = null;
+    // A revealed password does not follow the sheet to the next service.
+    serviceConnection.reload(props.service);
+    mailbox.load();
+    backup.reload();
   },
   { immediate: true }
 );
 
-// The dump tools report to stderr as they go. Shown as a single moving line
-// rather than a log panel: on a healthy dump there is almost nothing to say,
-// and a panel that is empty most of the time reads as broken.
-let stopDbEvents = null;
-onMounted(async () => {
-  stopDbEvents = await listenAll(['db:progress'], (_name, payload) => {
-    dbLine.value = payload?.line ?? '';
-  });
-});
-onUnmounted(() => {
-  stopDbEvents?.();
-  stopClock();
-});
+onUnmounted(stopClock);
 </script>
 
 <template>
@@ -896,69 +383,7 @@ onUnmounted(() => {
     <!-- Inbox ----------------------------------------------------------- -->
     <template v-if="tab === 'inbox' && service">
       <ErrorAlert :error="error" type="error" class="mb-2" />
-
-      <div v-if="!service.running" class="text-caption text-medium-emphasis">
-        {{ t('mail.notRunning') }}
-      </div>
-
-      <!-- Up but not answering renders as an empty inbox otherwise, which
-           reads as "no mail" rather than "could not ask". -->
-      <v-alert v-else-if="mail?.error" type="warning" variant="tonal">
-        <div class="text-caption">{{ mail.error }}</div>
-      </v-alert>
-
-      <template v-else>
-        <div class="d-flex align-center ga-2 mb-3">
-          <span class="text-caption text-medium-emphasis">
-            {{ t('mail.count', { n: mail?.total ?? 0 }) }}
-          </span>
-          <v-spacer />
-          <v-btn
-            size="x-small"
-            variant="text"
-            icon="mdi-refresh"
-            :aria-label="t('app.refresh')"
-            :loading="mailLoading"
-            @click="loadMail"
-          />
-          <v-btn
-            size="small"
-            variant="text"
-            color="error"
-            prepend-icon="mdi-delete-sweep-outline"
-            :disabled="!messages.length"
-            @click="clearMail"
-          >
-            {{ t('mail.clear') }}
-          </v-btn>
-        </div>
-
-        <div v-if="!messages.length" class="text-caption text-medium-emphasis">
-          {{ t('mail.empty') }}
-        </div>
-
-        <v-expansion-panels v-model="openMessage" variant="accordion">
-          <v-expansion-panel v-for="m in messages" :key="m.id" :value="m.id">
-            <v-expansion-panel-title>
-              <div class="mail-row">
-                <span class="mail-subject">{{ m.subject || t('mail.noSubject') }}</span>
-                <span class="mail-meta">{{ m.from }} → {{ m.to.join(', ') }}</span>
-                <span v-if="m.snippet" class="mail-meta">{{ m.snippet }}</span>
-              </div>
-            </v-expansion-panel-title>
-            <v-expansion-panel-text>
-              <div v-if="m.date" class="text-caption text-medium-emphasis mb-2">{{ m.date }}</div>
-              <!-- The HTML part is shown as source, never rendered: a captured
-                   message is untrusted input, and injecting it into this
-                   document would give any application under test a script tag
-                   inside the app that manages the whole stack. -->
-              <pre v-if="body?.html" class="mail-body">{{ body.html }}</pre>
-              <pre v-else-if="body?.text" class="mail-body">{{ body.text }}</pre>
-              <div v-else class="text-caption text-medium-emphasis">{{ t('app.loading') }}</div>
-            </v-expansion-panel-text>
-          </v-expansion-panel>
-        </v-expansion-panels>
-      </template>
+      <MailInbox :service="service" :mailbox="mailbox" />
     </template>
 
     <!-- Streamed only while its tab is showing. `:key` so switching between
@@ -1086,7 +511,7 @@ onUnmounted(() => {
           variant="tonal"
           color="primary"
           class="path-chip"
-          @click="api.openInBrowser(`https://${domain}`)"
+          @click="openInBrowser(`https://${domain}`)"
         >
           <v-icon start size="small">mdi-web</v-icon>{{ domain }}
         </v-chip>
@@ -1278,174 +703,9 @@ onUnmounted(() => {
         </v-btn>
       </div>
 
-      <!-- Backup --------------------------------------------------------- -->
-      <!-- Only for the four engines with a dump tool in their image; every
-           other service row is unchanged. -->
-      <template v-if="dbTarget">
-        <div class="sheet-group">{{ t('db.title') }}</div>
-
-        <div class="text-caption text-medium-emphasis mb-2">
-          {{
-            dbTarget.database ? t('db.subtitle', { db: dbTarget.database }) : t('db.subtitleAll')
-          }}
-        </div>
-
-        <div v-if="!service.running" class="text-caption text-warning mb-2">
-          {{ t('db.notRunning') }}
-        </div>
-
-        <div class="d-flex ga-2 flex-wrap">
-          <v-btn
-            size="small"
-            variant="tonal"
-            prepend-icon="mdi-database-export"
-            :loading="dbBusy === 'dump'"
-            :disabled="!service.running || !!dbBusy"
-            @click="dumpDatabase"
-          >
-            {{ t('db.dump') }}
-          </v-btn>
-          <v-btn
-            size="small"
-            variant="tonal"
-            color="warning"
-            prepend-icon="mdi-database-import"
-            :loading="dbBusy === 'restore'"
-            :disabled="!service.running || !!dbBusy"
-            @click="restoreDatabase"
-          >
-            {{ t('db.restore') }}
-          </v-btn>
-        </div>
-
-        <!-- The tools report to stderr; the last line is the useful one. -->
-        <div v-if="dbLine" class="text-caption text-medium-emphasis mt-2 mono">{{ dbLine }}</div>
-        <div v-if="dbResult" class="text-caption text-success mt-2">{{ dbResult }}</div>
-
-        <!-- Snapshots ---------------------------------------------------- -->
-        <div class="sheet-group">{{ t('snapshots.title') }}</div>
-        <div class="text-caption text-medium-emphasis mb-2">{{ t('snapshots.subtitle') }}</div>
-
-        <div class="d-flex ga-2 align-start">
-          <v-text-field
-            v-model="snapshotName"
-            :label="t('snapshots.name')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            :disabled="!service.running || !!snapshotBusy"
-            @keyup.enter="takeSnapshot"
-          />
-          <v-btn
-            size="small"
-            variant="tonal"
-            prepend-icon="mdi-camera-outline"
-            :loading="snapshotBusy === 'take'"
-            :disabled="!service.running || !snapshotName.trim() || !!snapshotBusy"
-            @click="takeSnapshot"
-          >
-            {{ t('snapshots.take') }}
-          </v-btn>
-        </div>
-
-        <div v-if="!serviceSnapshots.length" class="text-caption text-medium-emphasis mt-3">
-          {{ t('snapshots.none') }}
-        </div>
-
-        <v-list v-else density="compact" class="bg-transparent mt-2">
-          <v-list-item v-for="snap in serviceSnapshots" :key="snap.name" class="px-0">
-            <template #prepend>
-              <!-- A scheduled copy is marked, because it is the only kind
-                   retention deletes on its own. -->
-              <v-icon
-                :icon="snap.automatic ? 'mdi-clock-outline' : 'mdi-camera-outline'"
-                class="mr-3"
-              />
-            </template>
-            <v-list-item-title class="text-body-2 mono">{{ snap.name }}</v-list-item-title>
-            <v-list-item-subtitle class="text-caption">
-              {{ snap.takenAt }} · {{ bytes(snap.bytes) }}
-              <span v-if="snap.automatic"> · {{ t('snapshots.automatic') }}</span>
-            </v-list-item-subtitle>
-            <template #append>
-              <v-btn
-                size="small"
-                variant="text"
-                color="warning"
-                :loading="snapshotBusy === snap.name"
-                :disabled="!service.running || !!snapshotBusy"
-                @click="restoreSnapshot(snap)"
-              >
-                {{ t('snapshots.restore') }}
-              </v-btn>
-              <v-btn
-                icon
-                size="x-small"
-                variant="text"
-                :aria-label="t('snapshots.delete')"
-                :disabled="!!snapshotBusy"
-                @click="deleteSnapshot(snap)"
-              >
-                <v-icon>mdi-delete-outline</v-icon>
-                <v-tooltip activator="parent">{{ t('snapshots.delete') }}</v-tooltip>
-              </v-btn>
-            </template>
-          </v-list-item>
-        </v-list>
-      </template>
-
-      <!-- Moving data into another instance ------------------------ -->
-      <template v-if="moveTargets.length">
-        <div class="sheet-group">{{ t('dbMove.title') }}</div>
-        <p class="text-caption text-medium-emphasis mb-2">{{ t('dbMove.explain') }}</p>
-
-        <div class="d-flex align-center ga-2 mb-2">
-          <v-select
-            v-model="moveTarget"
-            :items="moveTargets"
-            :label="t('dbMove.target')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            style="max-width: 260px"
-            @update:model-value="planMove"
-          />
-          <v-btn
-            size="small"
-            color="warning"
-            variant="flat"
-            :disabled="!movePlan?.possible || moveBusy"
-            :loading="moveBusy"
-            @click="applyMove"
-          >
-            {{ t('dbMove.move') }}
-          </v-btn>
-        </div>
-
-        <!-- The refusal and the warnings, before the button is worth pressing.
-             A pair that cannot work says so with its reason rather than being
-             absent from the list. -->
-        <v-alert
-          v-if="movePlan && !movePlan.possible"
-          type="error"
-          variant="tonal"
-          density="compact"
-          class="mb-2"
-        >
-          <div class="text-caption">{{ movePlan.refused }}</div>
-        </v-alert>
-        <v-alert
-          v-else-if="movePlan?.warnings?.length"
-          type="warning"
-          variant="tonal"
-          density="compact"
-          class="mb-2"
-        >
-          <div v-for="(note, i) in movePlan.warnings" :key="i" class="text-caption">
-            {{ note }}
-          </div>
-        </v-alert>
-      </template>
+      <!-- Backup, snapshots and moving data into another instance. Each half
+           shows itself only where it applies. -->
+      <ServiceBackupSection :service="service" :backup="backup" />
 
       <!-- Logs and mounts ----------------------------------------------- -->
       <div class="sheet-group">{{ t('servicesView.logInfo') }}</div>
@@ -1588,7 +848,7 @@ onUnmounted(() => {
         variant="flat"
         prepend-icon="mdi-console"
         :disabled="!service?.running"
-        @click="openTerminal"
+        @click="openTerminal(service)"
       >
         {{ t('detail.externalTerminal') }}
       </v-btn>
@@ -1681,42 +941,5 @@ onUnmounted(() => {
   white-space: normal;
   word-break: break-all;
   padding: 2px 0;
-}
-
-/* Subject on its own line above the addresses: a captured message is usually
-   from one no-reply address to one developer, so the subject is the only part
-   that distinguishes two rows. */
-.mail-row {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.mail-subject {
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.mail-meta {
-  font-size: 12px;
-  opacity: 0.7;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Shown as source, never rendered — see the template. Wrapped rather than
-   scrolled sideways: an HTML mail is one very long line. */
-.mail-body {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 420px;
-  overflow-y: auto;
-  margin: 0;
 }
 </style>

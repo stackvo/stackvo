@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { api, asList } from '@/lib/ipc';
+import { useHostsMissing } from '@/composables/useHostsMissing';
 import { useAppStore } from '@/stores/app';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import HostsDialog from '@/components/HostsDialog.vue';
@@ -34,6 +34,7 @@ import HostsDialog from '@/components/HostsDialog.vue';
  */
 const { t } = useI18n();
 const app = useAppStore();
+const hosts = useHostsMissing();
 
 const DOCS = 'https://stackvo.github.io/stackvo';
 
@@ -134,7 +135,7 @@ async function fix(id) {
   // those plus the admin UI of every enabled service — four lines from a
   // prompt that had been opened for two.
   if (id === 'hosts') {
-    missingDomains.value = asList(await api.hostsMissingCore().catch(() => []));
+    missingDomains.value = await hosts.core();
     hostsOpen.value = missingDomains.value.length > 0;
     return;
   }
@@ -331,43 +332,13 @@ async function recheck() {
   </div>
 </template>
 
+<style scoped src="@/styles/gate.css"></style>
+
 <style scoped>
-/*
- * Centred with `margin: auto` rather than `align-items: center`, which clips
- * the top of a flex child taller than its container instead of letting it
- * scroll — and this card grows with the number of failing steps.
- */
-.gate {
-  display: flex;
-  min-height: 100vh;
-  min-height: 100dvh;
-  padding: 32px 24px;
-  box-sizing: border-box;
-}
-
+/* Wider than the shared frame: this card carries a hint and a detail line on
+   every failing row. */
 .gate-inner {
-  margin: auto;
-  width: 100%;
   max-width: 620px;
-}
-
-.brand {
-  font-size: 2rem;
-  line-height: 1.2;
-  text-align: center;
-  letter-spacing: -0.5px;
-  margin-bottom: 20px;
-}
-
-.step {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px 16px;
-}
-
-.step + .step {
-  border-top: thin solid rgba(var(--v-border-color), calc(var(--v-border-opacity) / 2));
 }
 
 .step.is-current {
@@ -411,9 +382,5 @@ async function recheck() {
 
 .detail {
   word-break: break-all;
-}
-
-.min-w-0 {
-  min-width: 0;
 }
 </style>

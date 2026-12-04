@@ -90,7 +90,7 @@ derlemede her işletim sisteminin istediği ek tıklama
 - `src/` — Vue 3 ön yüz: görünümler, bileşenler, composable'lar ve arka ucu
   çağıran tek yer olan `lib/ipc.js`.
 - `src-tauri/src/` — Rust arka uç, düz, her konu için bir modül;
-  `commands.rs` IPC yüzeyidir.
+  `commands/` IPC yüzeyidir.
 - `contracts/` — manifest şeması, `.env` anahtarları, IPC yüzeyi.
 - `docs/` — bu site ve yardım kartları; `docs/README.md` sitenin nasıl
   derlendiğini anlatır.

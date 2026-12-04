@@ -1,10 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
 import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import InstanceSettingsSheet from '@/components/InstanceSettingsSheet.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * What an instance is configured with, edited from its manifest.
@@ -29,9 +27,7 @@ const api = vi.hoisted(() => ({
   instanceReveal: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
-
-const vuetify = createVuetify({ components, directives });
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
 /** A setting whose manifest enumerates what it knows about. */
 const LISTED_ROW = {
@@ -87,7 +83,7 @@ function mountSheet() {
           <InstanceSettingsSheet :instance="{ id: 'mysql-8-0' }" :model-value="true" />
         </v-app>`,
     },
-    { attachTo: document.body, global: { plugins: [vuetify, i18n] } }
+    { attachTo: document.body, global: globalOptions() }
   );
 }
 
@@ -469,7 +465,7 @@ describe('the instance settings sheet', () => {
                 :model-value="true" />
             </v-app>`,
         },
-        { attachTo: document.body, global: { plugins: [vuetify, i18n] } }
+        { attachTo: document.body, global: globalOptions() }
       );
 
     it('sends only the port that moved, as a number', async () => {

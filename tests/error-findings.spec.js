@@ -1,10 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import { StackvoError } from '@/lib/ipc';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The findings behind a rejected manifest, on screen.
@@ -23,11 +21,7 @@ globalThis.ResizeObserver = class {
 };
 globalThis.visualViewport = undefined;
 
-const { i18n } = await import('@/i18n');
-const vuetify = createVuetify({ components, directives });
-
-const render = (error) =>
-  mount(ErrorAlert, { props: { error }, global: { plugins: [vuetify, i18n] } });
+const render = (error) => mount(ErrorAlert, { props: { error }, global: globalOptions() });
 
 describe('ErrorAlert', () => {
   it('names the field a rejected manifest was rejected over', () => {

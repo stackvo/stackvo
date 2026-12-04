@@ -272,43 +272,44 @@ pub fn parse(json: &serde_json::Value) -> (Vec<Provider>, Vec<Problem>) {
             continue;
         }
 
-        let argv = |key: &str| -> std::result::Result<Vec<String>, String> {
+        let malformed = |message: String| Error::new(Code::InvalidManifest, message);
+        let argv = |key: &str| -> Result<Vec<String>> {
             match body.get(key) {
                 None => Ok(Vec::new()),
                 Some(serde_json::Value::Array(items)) => {
                     let mut out = Vec::with_capacity(items.len());
                     for item in items {
                         let Some(text) = item.as_str() else {
-                            return Err(format!("every word of `{key}` is a string"));
+                            return Err(malformed(format!("every word of `{key}` is a string")));
                         };
                         out.push(text.to_string());
                     }
                     if out.first().is_some_and(|first| first.trim().is_empty()) {
-                        return Err(format!("`{key}` starts with an empty word"));
+                        return Err(malformed(format!("`{key}` starts with an empty word")));
                     }
                     Ok(out)
                 }
                 // The mistake this catches is the one everybody makes first,
                 // because every other tool in this space takes a shell string.
-                Some(serde_json::Value::String(_)) => Err(format!(
+                Some(serde_json::Value::String(_)) => Err(malformed(format!(
                     "`{key}` is a list of words, not a command line — there is no shell here, \
                      so `[\"pg_dump\", \"-Fc\"]` rather than `\"pg_dump -Fc\"`"
-                )),
-                Some(_) => Err(format!("`{key}` is a list of words")),
+                ))),
+                Some(_) => Err(malformed(format!("`{key}` is a list of words"))),
             }
         };
 
         let pull = match argv("pull") {
             Ok(argv) => argv,
-            Err(message) => {
-                refuse(&message);
+            Err(e) => {
+                refuse(&e.message);
                 continue;
             }
         };
         let push = match argv("push") {
             Ok(argv) => argv,
-            Err(message) => {
-                refuse(&message);
+            Err(e) => {
+                refuse(&e.message);
                 continue;
             }
         };
@@ -988,6 +989,21 @@ pub fn as_provider(recipe: &Recipe) -> Option<Provider> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The recipes are JSON text shown and approved verbatim, so the port in
+    /// them is a literal — held to the catalogue here instead.
+    #[test]
+    fn a_recipes_port_is_the_engines_catalogue_port() {
+        for (name, engine) in [("mysql-remote", "mysql"), ("postgres-remote", "postgres")] {
+            let recipe = RECIPES.iter().find(|r| r.name == name).expect(name);
+            let port = crate::config::service_ports(engine)
+                .and_then(|s| s.port)
+                .unwrap();
+            let flag = format!("\"--port={port}\"");
+            assert_eq!(recipe.body.matches(&flag).count(), 2, "{name}");
+            assert_eq!(recipe.body.matches("--port=").count(), 2, "{name}");
+        }
+    }
 
     // ------------------------------------------------------------- recipes
 

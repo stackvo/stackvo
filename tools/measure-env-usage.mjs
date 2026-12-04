@@ -81,7 +81,7 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'target', 'target-lin
  * chain `.env` → `build_catalog` → `catalogGet` → the picker worked perfectly.
  */
 const DYNAMIC = /^SUPPORTED_LANGUAGES_(PHP|PYTHON|GO|RUBY|RUST|NODEJS)_/;
-const DYNAMIC_CONSUMER = 'src-tauri/src/commands.rs (composed by build_catalog)';
+const DYNAMIC_CONSUMER = 'src-tauri/src/inventory.rs (composed by build_catalog)';
 
 /** A file with its comments removed. See the note above for why. */
 function code(text, path) {
@@ -89,7 +89,13 @@ function code(text, path) {
   if (/\.(rs|js|mjs|ts|vue|css)$/.test(path)) {
     out = out.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
   }
-  if (/\.(vue|html|md)$/.test(path)) out = out.replace(/<!--[\s\S]*?-->/g, '');
+  if (/\.(vue|html|md)$/.test(path)) {
+    // Until nothing changes, so a comment formed by removing another goes too.
+    for (let prev; prev !== out; ) {
+      prev = out;
+      out = out.replace(/<!--[\s\S]*?-->/g, '');
+    }
+  }
   if (/\.(ya?ml|conf|sh)$/.test(path)) out = out.replace(/(^|\s)#.*$/gm, '$1');
   return out;
 }

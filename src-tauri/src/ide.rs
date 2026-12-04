@@ -54,7 +54,7 @@ use std::path::{Path, PathBuf};
 
 /// The suffix of the copy taken before a file is rewritten — the same one
 /// `agents.rs` and `rules.rs` use, for the same reason.
-pub const BACKUP_SUFFIX: &str = ".stackvo-backup";
+pub const BACKUP_SUFFIX: &str = crate::atomic::BACKUP_SUFFIX;
 
 /// How a target is set up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -450,22 +450,7 @@ pub async fn status(root: &Path, project: &str) -> Result<Status> {
 
 /// Read, edit and write one file, keeping a copy of what was there.
 fn rewrite(path: &Path, edit: impl FnOnce(&str) -> Result<String>) -> Result<String> {
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
-    let updated = edit(&existing)?;
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
-    }
-    if !existing.is_empty() {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(BACKUP_SUFFIX);
-        let backup = path.with_file_name(name);
-        std::fs::write(&backup, &existing)
-            .map_err(|e| Error::io(format!("writing {}", backup.display()), e))?;
-    }
-
-    crate::atomic::write(path, &updated)?;
+    crate::atomic::rewrite_with_backup(path, edit)?;
     Ok(path.display().to_string())
 }
 

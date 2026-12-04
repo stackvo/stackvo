@@ -23,7 +23,7 @@ The seven pages down the left are the whole application:
 
 ## The project page
 
-Clicking a project name opens the **project page**: 45 panes, each about one
+Clicking a project name opens the **project page**: a pane for each
 subject — Overview, Services, Logs, Terminal, Xdebug, Profiler, Why was this request slow,
 Snapshots, Worktrees, Share, Production image, Manifest…
 

@@ -263,7 +263,7 @@ The seven pages down the left are the whole application:
 | **Mail** | The mail your app sent; HTML preview, search, link checks |
 | **Settings** | Domain, certificates, PHP, diagnostics, backups, AI assistants |
 
-Clicking a project name opens the **project page**: 45 panes, each about one
+Clicking a project name opens the **project page**: a pane for each
 subject — Overview, Services, Logs, Terminal, Xdebug, Profiler, Why slow,
 Snapshots, Worktrees, Share, Production image, Manifest… Every pane carries a
 **?** button that explains, in its own words, what it does.
@@ -361,13 +361,16 @@ side by side.
                    ┌──────────────────────────────┐
    Window ─────────►│                              │
    (Vue 3)          │   Rust core                  │──► Docker / Compose
-   stackvo CLI ────►│   (131 modules, 352 commands)│──► Traefik · mkcert · hosts
+   stackvo CLI ────►│   (one path for all three)   │──► Traefik · mkcert · hosts
    stackvo-mcp ────►│                              │──► Filesystem (workspace)
    (AI assistant)   └──────────────────────────────┘
 ```
 
 All three read `contracts/ipc.json`. A CLI command that implements something the
 contract does not declare **does not compile** — that is a test, not a habit.
+What all three offer — starting, stopping and restarting a project with its
+hooks, bringing the stack up and down, regenerating — is one body in the core
+(`ops`), not three that drift apart.
 
 ---
 
@@ -755,11 +758,11 @@ to build** on the PHP version you picked.
 │  StackVo Desktop  (a normal user process on the host)               │
 │                                                                     │
 │  ┌───────────────┐   contracts/ipc.json    ┌────────────────────┐   │
-│  │  Front end    │  348 commands/75 events │  Back end (Rust)   │   │
-│  │  Vue 3        │◄───────────────────────►│  130 modules       │   │
-│  │  Vuetify 3    │      Tauri IPC          │  ~76k lines        │   │
+│  │  Front end    │                         │  Back end (Rust)   │   │
+│  │  Vue 3        │◄───────────────────────►│  Tauri 2           │   │
+│  │  Vuetify 3    │      Tauri IPC          │  bollard · tokio   │   │
 │  │  Pinia        │                         │                    │   │
-│  │  ~38k lines   │                         │                    │   │
+│  │               │                         │                    │   │
 │  └───────────────┘                         └─────────┬──────────┘   │
 └──────────────────────────────────────────────────────┼──────────────┘
                                                        │ bollard / compose
@@ -781,49 +784,39 @@ Vue component
   └─ composable (src/composables/useX.js)        state, no markup
        └─ api.projectCreate(spec)                src/lib/ipc.js
             └─ invoke('project_create', {...})   Tauri IPC
-                 └─ #[tauri::command] project_create      src-tauri/src/commands.rs
+                 └─ #[tauri::command] project_create      src-tauri/src/commands/project.rs
                       ├─ state.root()                     the workspace, or an error
                       ├─ manifest::parse / validate       a schema, not free-form JSON
                       ├─ scaffold::write(...)             the project's files
-                      ├─ generator::render(...)           compose + Dockerfile + proxy
+                      ├─ ops::generate(...)               compose + Dockerfile + proxy
                       └─ runner::run_operation(...)       docker compose, streamed
                            └─ events: project:creating → project:created
 ```
 
 ### Back-end bands
 
-Dependency arrows only ever point **downward**:
+Dependency arrows only ever point **downward**: the entry band (`lib.rs`, the
+tray, the menu, `AppState`, the background loops) → `commands/`, the IPC surface
+→ the domain modules (`ops`, `inventory`, `generator`, `manifest`, `certs`, …)
+→ the platform (`engine`, `runner`, `pty`, `git`, …) → the primitives (`error`,
+`events`, `progress`, …). The diagram is in
+[ARCHITECTURE.md §3.1](ARCHITECTURE.md#31-layers).
 
-```text
-  entry        2.0k   lib.rs, main.rs, menu, tray
-      ▼
-  commands.rs 14.9k   the IPC surface: 348 commands — validation, orchestration
-      ▼
-  domain      89.7k   107 modules: generator, manifest, certs, hosts, mail,
-      ▼               xdebug, profile, worktree, policy, audit… (no Tauri types)
-  platform     6.6k   engine (Docker), runner, elevate, pty, watcher, git
-      ▼
-  primitives   2.3k   error, events, progress, inflight, logging, contracts
-```
-
-`commands.rs` is the **only** file that mentions `AppHandle`. Everything below it
-can be called from a test, from the `diagnose` example, or from the MCP surface,
-with no running application.
+The command layer and the entry band are the **only** code that names
+`tauri::` or `AppHandle`, and `architecture_claims.rs` fails the build when
+anything else does. Everything below them can be called from a test, from the
+`diagnose` example, from `stackvo` or from the MCP surface, with no running
+application.
 
 ### Front-end shape
 
-```text
-src/
-  views/          9 pages, one per route
-  components/     shared widgets + project/ (45 panes) and settings/ (23 panes)
-  composables/    18 files: state and boundary calls, no markup
-  stores/         Pinia: app, appearance, inventory, metrics, operations
-  lib/            ipc.js (the generated client), format, events
-  i18n/           en.js, tr.js
-```
-
 The rule: **a view composes panes, a pane owns markup, a composable owns state,
-and only the composable talks to `api`.**
+and only the composable talks to `api`.** ESLint holds it — no `.vue` file may
+import `@/lib/ipc` — so every call goes through a composable in
+`src/composables/` or a store, and preferences through `src/stores/prefs.js`
+alone. The project page loads a section's panes the first time it opens, and
+Settings a group's. The layout is in
+[ARCHITECTURE.md §4.1](ARCHITECTURE.md#41-shape).
 
 ### Why a desktop app rather than a container
 

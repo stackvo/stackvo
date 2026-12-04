@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
-import { bytes, micros } from '@/lib/format';
+import { bytes, date, micros } from '@/lib/format';
+import { useSpx } from '@/composables/useSpx';
 import { useOperationsStore } from '@/stores/operations';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
@@ -56,31 +56,44 @@ const emit = defineEmits(['apply']);
 const { t } = useI18n();
 const ops = useOperationsStore();
 
-const status = ref(null);
-const error = ref(null);
-const busy = ref('');
-
-const path = ref('/');
-const commands = ref([]);
-const command = ref(null);
-
-/** The recording whose hotspots are open, and what they were. */
-const opened = ref('');
-const analysis = ref(null);
-
-const reports = computed(() => asList(status.value?.reports));
+const {
+  status,
+  error,
+  busy,
+  path,
+  commands,
+  command,
+  opened,
+  analysis,
+  reports,
+  recordable,
+  justRecorded,
+  replayed,
+  snapshots,
+  startFrom,
+  capture,
+  minutes,
+  openedReport,
+  load,
+  reload,
+  build,
+  toggle,
+  clear,
+  remove,
+  setPeriod,
+  setBuiltins,
+  record,
+  replay,
+  arm,
+  disarm,
+  recordCommand,
+  open,
+  close,
+  openInBrowser,
+} = useSpx(toRef(props, 'name'), toRef(props, 'runtime'));
 
 /** Nothing can be pressed while the build or a recreate is running. */
 const working = computed(() => !!busy.value || ops.isBusy(props.name));
-
-/**
- * A recording needs the extension in the container that will serve the request.
- * Asking otherwise sends a request that succeeds and records nothing, which
- * reads as a broken button rather than as a container that predates the switch.
- */
-const recordable = computed(
-  () => !!status.value?.enabled && status.value?.active === true && !!status.value?.domain
-);
 
 /** The sampling periods offered, in microseconds. */
 const periods = computed(() => [
@@ -88,212 +101,9 @@ const periods = computed(() => [
   ...[10, 100, 1000].map((us) => ({ value: us, title: t('spx.detailSampled', { us }) })),
 ]);
 
-async function load() {
-  if (props.runtime !== 'php') {
-    status.value = null;
-    return;
-  }
-  try {
-    status.value = await api.spxStatus(props.name);
-    error.value = null;
-  } catch (e) {
-    // A failed refresh keeps what is on screen: the whole pane hangs off
-    // `v-if="status"`, and these refreshes happen while the engine is busiest.
-    if (!status.value) return;
-    error.value = e;
-  }
-}
-
-/**
- * The commands this project can run, for the second way to record.
- *
- * The same catalogue the quick-command buttons use — the id is the only thing
- * that ever crosses, and the argv is built on the Rust side. Interactive ones
- * are dropped rather than offered and refused: a recording has to finish, and
- * `artisan tinker` ends when somebody types exit.
- */
-async function loadCommands() {
-  if (props.runtime !== 'php') {
-    commands.value = [];
-    return;
-  }
-  try {
-    commands.value = asList(await api.quickCommands(props.name)).filter((c) => !c.interactive);
-  } catch {
-    // Not an error worth a banner: it costs one of three ways to record, and
-    // the pane's own subject is the profiler.
-    commands.value = [];
-  }
-  if (!commands.value.some((c) => c.id === command.value)) {
-    command.value = commands.value[0]?.id ?? null;
-  }
-}
-
-async function run(what, fn) {
-  busy.value = what;
-  error.value = null;
-  try {
-    await fn();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    await load();
-    busy.value = '';
-  }
-}
-
-const build = () => run('build', () => api.spxBuild(props.name));
-const toggle = (on) => run('toggle', () => api.spxSet(props.name, on));
-const clear = () =>
-  run('clear', async () => {
-    await api.spxClear(props.name);
-    close();
-  });
-const remove = (report) =>
-  run(report.key, async () => {
-    await api.spxDelete(props.name, report.key);
-    if (opened.value === report.key) close();
-  });
-
-const setPeriod = (us) => run('detail', () => api.spxOptions(props.name, us, null));
-const setBuiltins = (on) => run('detail', () => api.spxOptions(props.name, null, on));
-
-/** The report the last recording produced, so the pane can say what it got. */
-const justRecorded = ref(null);
-
-const record = () =>
-  run('record', async () => {
-    justRecorded.value = await api.spxRecordRequest(props.name, path.value);
-  });
-
-/**
- * The same request again, and both recordings side by side.
- *
- * The loop this closes is the commonest one there is — change the code, does
- * the page get faster — and it took four steps: open the site, find the page,
- * come back, hunt for the new recording among twenty.
- *
- * Only a GET can be replayed. The refusal comes back from the backend with its
- * reason in it and is shown as an error rather than as a disabled button,
- * because the reason is the useful part: a recording names the request line and
- * nothing else, so a POST re-sent without its body and its session would be a
- * different request.
- */
-const replayed = ref(null);
-
-/**
- * K-5 — the snapshot the second run starts from.
- *
- * A captured session made a POST replayable, and what took the old refusal's
- * place is a request that **does the thing again**: a second order, a second
- * charge, a second row. Not a reason to refuse it — somebody replaying a POST
- * is doing it deliberately — but a reason to offer the one thing that makes
- * pressing it twice safe, which this app already has.
- *
- * Never chosen for them. This app cannot know which snapshot holds the state
- * the original ran under, so picking one would be answering a question nobody
- * asked with data it does not have.
- */
-const snapshots = ref([]);
-const startFrom = ref(null);
-
-/** `{ service, name }` for the backend, or nothing at all. */
-const chosenSnapshot = computed(() => {
-  const found = snapshots.value.find((s) => `${s.service}/${s.name}` === startFrom.value);
-  return found ? { service: found.service, name: found.name } : undefined;
-});
-
-async function loadSnapshots() {
-  snapshots.value = asList(await api.dbSnapshots().catch(() => []));
-}
-
-const replay = (report) =>
-  run(`replay:${report.key}`, async () => {
-    replayed.value = await api.requestReplay(props.name, report.key, chosenSnapshot.value);
-  });
-
-/**
- * The other half: replaying a POST needs the request's cookies and its body,
- * which means writing somebody's session token to disk.
- *
- * So this is a permission and it is drawn as one. Off until pressed, armed in
- * minutes with the length chosen here, and the button that turns it off says
- * how many captures it deleted — because a permission that ends leaving its
- * harvest behind is a permission the person believes ended.
- *
- * Nothing on this screen ever shows a captured value. The status call answers
- * with a count of cookie names and a size of body: enough to say *there is
- * something here to replay*, and not a second place the credential exists.
- */
-const capture = ref(null);
-const minutes = ref(15);
-
-async function loadCapture() {
-  capture.value = await api.captureStatus(props.name).catch(() => null);
-}
-
-const arm = () =>
-  run('capture', async () => {
-    await api.captureArm(props.name, Number(minutes.value));
-    await loadCapture();
-  });
-
-const disarm = () =>
-  run('capture', async () => {
-    await api.captureDisarm(props.name);
-    await loadCapture();
-  });
-
-/**
- * A command recording goes through the operation console, like a build: it can
- * be a test suite. The list is re-read when the operation finishes rather than
- * when this call returns.
- */
-const recordCommand = () => run('command', () => api.spxRecordCommand(props.name, command.value));
-
-async function open(report) {
-  if (opened.value === report.key) {
-    close();
-    return;
-  }
-  opened.value = report.key;
-  analysis.value = null;
-  busy.value = `open:${report.key}`;
-  try {
-    analysis.value = await api.spxReport(props.name, report.key);
-    error.value = null;
-  } catch (e) {
-    error.value = e;
-    close();
-  } finally {
-    busy.value = '';
-  }
-}
-
-function close() {
-  opened.value = '';
-  analysis.value = null;
-}
-
-const openedReport = computed(() => reports.value.find((r) => r.key === opened.value) ?? null);
-
 const label = (report) => report.request || report.command || t('spx.unnamedRun');
 
-watch(
-  () => [props.name, props.runtime],
-  () => {
-    close();
-    justRecorded.value = null;
-    capture.value = null;
-    replayed.value = null;
-    startFrom.value = null;
-    load();
-    loadCommands();
-    loadCapture();
-    loadSnapshots();
-  },
-  { immediate: true }
-);
+watch(() => [props.name, props.runtime], reload, { immediate: true });
 
 /**
  * Re-read when the operation finishes rather than when the call returns.
@@ -310,7 +120,7 @@ watch(
   }
 );
 
-const when = (seconds) => new Date(seconds * 1000).toLocaleString();
+const when = (seconds) => date(seconds * 1000);
 const percent = (value) => `${(value ?? 0).toFixed(1)}%`;
 
 defineExpose({ load });
@@ -601,7 +411,7 @@ defineExpose({ load });
             variant="tonal"
             prepend-icon="mdi-open-in-new"
             :disabled="working"
-            @click="api.openInBrowser(status.controlUrl)"
+            @click="openInBrowser(status.controlUrl)"
           >
             {{ t('spx.openPanel') }}
           </v-btn>
@@ -721,7 +531,7 @@ defineExpose({ load });
                 variant="text"
                 :aria-label="t('spx.view')"
                 :disabled="working"
-                @click="api.openInBrowser(status.viewBase + report.key)"
+                @click="openInBrowser(status.viewBase + report.key)"
               >
                 <v-icon size="18">mdi-chart-areaspline</v-icon>
               </v-btn>

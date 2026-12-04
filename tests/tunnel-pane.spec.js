@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * Who can open the tunnel, and what its address is called.
@@ -27,29 +25,12 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
-const { i18n } = await import('@/i18n');
 const en = (await import('@/i18n/locales/en.js')).default;
 const TunnelPane = (await import('@/components/project/TunnelPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const PROVIDERS = [
   {
@@ -98,7 +79,7 @@ const mountPane = (name = 'shop') =>
       props: ['name'],
       template: '<v-app><TunnelPane :name="name" :running="true" /></v-app>',
     },
-    { props: { name }, global: { plugins: [vuetify, i18n] } }
+    { props: { name }, global: globalOptions() }
   );
 
 beforeEach(() => {
@@ -152,7 +133,10 @@ describe('who can open the link', () => {
     expect(pane.text()).not.toContain('Kf3xQ9prTnWbMvJdRhZs');
     expect(calls.some(([name]) => name === 'tunnelAuthReveal')).toBe(false);
 
-    await pane.findAll('button').find((b) => b.text() === en.tunnel.authShow).trigger('click');
+    await pane
+      .findAll('button')
+      .find((b) => b.text() === en.tunnel.authShow)
+      .trigger('click');
     await flushPromises();
     expect(pane.text()).toContain('Kf3xQ9prTnWbMvJdRhZs');
   });
@@ -174,7 +158,10 @@ describe('who can open the link', () => {
     const pane = mountPane();
     await flushPromises();
 
-    await pane.findAll('button').find((b) => b.text() === en.tunnel.authOn).trigger('click');
+    await pane
+      .findAll('button')
+      .find((b) => b.text() === en.tunnel.authOn)
+      .trigger('click');
     await flushPromises();
 
     // An empty password is the request to generate one; the pane never invents

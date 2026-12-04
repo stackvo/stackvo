@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useBoost } from '@/composables/useBoost';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -34,53 +34,9 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const report = ref(null);
-const error = ref(null);
-const loading = ref(false);
-/** The `${server}:${file}` currently being written, so one spinner is enough. */
-const writing = ref(null);
-const wrote = ref(null);
-
-const packages = computed(() => {
-  const found = report.value?.packages ?? {};
-  return [
-    ['laravel/boost', found.boost],
-    ['laravel/mcp', found.mcp],
-    ['laravel/ai', found.ai],
-  ];
-});
-
-const installed = computed(() => packages.value.some(([, version]) => !!version));
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  wrote.value = null;
-  try {
-    report.value = await api.boostStatus(props.name);
-  } catch (e) {
-    report.value = null;
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function register(server, file) {
-  writing.value = `${server}:${file}`;
-  error.value = null;
-  try {
-    wrote.value = await api.boostRegister(props.name, file, server);
-    // Read back rather than patched in place: what the file now says is the
-    // answer, and a row this card coloured itself would be this card's opinion
-    // of what it just did.
-    report.value = await api.boostStatus(props.name);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    writing.value = null;
-  }
-}
+const { report, error, loading, writing, wrote, packages, installed, load, register } = useBoost(
+  toRef(props, 'name')
+);
 
 /** The colour a state deserves — `hostPhp` is the one that is actually broken. */
 function tone(state) {

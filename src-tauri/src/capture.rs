@@ -156,8 +156,7 @@ fn write_store(root: &Path, store: &Store) -> Result<()> {
     }
     let text = serde_json::to_string_pretty(store)
         .map_err(|e| Error::new(Code::IoError, format!("serialising the windows: {e}")))?;
-    std::fs::write(&file, text + "\n")
-        .map_err(|e| Error::io(format!("writing {}", file.display()), e))
+    crate::atomic::write(&file, &(text + "\n"))
 }
 
 /// Which windows are still open, given the moment.
@@ -189,12 +188,15 @@ pub fn armed(root: &Path, project: &str) -> Option<Window> {
             let _ = std::fs::remove_file(flag_path(root, &stale.project));
             let _ = std::fs::remove_file(sessions_path(root, &stale.project));
         }
-        let _ = write_store(
+        // Not written, the sweep simply runs again on the next ask.
+        if let Err(e) = write_store(
             root,
             &Store {
                 windows: live.clone(),
             },
-        );
+        ) {
+            tracing::warn!(error = %e.message, "the expired capture windows were not swept from disk");
+        }
     }
 
     live.into_iter().find(|w| w.project == project)

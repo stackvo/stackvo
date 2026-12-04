@@ -68,7 +68,7 @@ pub const END: &str = "# stackvo:path:end";
 
 /// The copy taken before a startup file is rewritten — the same suffix
 /// `rules.rs` and `ide.rs` use, for the same reason.
-pub const BACKUP_SUFFIX: &str = ".stackvo-backup";
+pub const BACKUP_SUFFIX: &str = crate::atomic::BACKUP_SUFFIX;
 
 /// A startup file is prose somebody wrote. Anything larger than this is not one
 /// and is not something to read into memory and write back.
@@ -705,7 +705,7 @@ fn locate(program: &str) -> (Source, Option<PathBuf>) {
 /// Read the whole state: the directory, the links, the startup files, the tools.
 pub async fn status() -> Status {
     let bin = bin_dir();
-    let home = dirs::home_dir();
+    let home = crate::appdir::home();
     let macos = cfg!(target_os = "macos");
 
     let own = OWN
@@ -885,25 +885,7 @@ fn rewrite(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<String> {
         }
     }
 
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
-    let updated = edit(&existing);
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
-    }
-
-    // Only when there was something to lose — an empty `.stackvo-backup` reads
-    // as a startup file this app ate.
-    if !existing.is_empty() {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(BACKUP_SUFFIX);
-        let backup = path.with_file_name(name);
-        std::fs::write(&backup, &existing)
-            .map_err(|e| Error::io(format!("writing {}", backup.display()), e))?;
-    }
-
-    crate::atomic::write(path, &updated)?;
+    crate::atomic::rewrite_with_backup(path, |old| Ok(edit(old)))?;
     Ok(path.display().to_string())
 }
 
@@ -915,7 +897,7 @@ fn rc_for(id: &str) -> Result<PathBuf> {
             format!("unknown shell {id}"),
         ));
     }
-    let home = dirs::home_dir()
+    let home = crate::appdir::home()
         .ok_or_else(|| Error::new(Code::IoError, "this account has no home directory"))?;
     rc_path(id, &home, cfg!(target_os = "macos"))
         .ok_or_else(|| Error::new(Code::InvalidInput, format!("unknown shell {id}")))

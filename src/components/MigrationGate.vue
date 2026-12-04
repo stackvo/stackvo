@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useHandover } from '@/composables/useHandover';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
 /**
@@ -47,9 +47,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
 const { t } = useI18n();
 const emit = defineEmits(['done', 'skip']);
 
-const preview = ref(null);
-const busy = ref(false);
-const error = ref(null);
+const { preview, busy, error, load, apply: applyHandover } = useHandover();
 
 // `HandoverPreview` is flat — no `plan` object under it. Read from the
 // contract rather than guessed at, which is the lesson the browser suite taught
@@ -62,26 +60,8 @@ const canApply = computed(
   () => instances.value.length > 0 && blockers.value.length === 0 && missing.value.length === 0
 );
 
-async function load() {
-  error.value = null;
-  try {
-    preview.value = await api.handoverPreview();
-  } catch (e) {
-    error.value = e;
-  }
-}
-
 async function apply() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.handoverApply();
-    emit('done');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
+  if (await applyHandover()) emit('done');
 }
 
 onMounted(load);

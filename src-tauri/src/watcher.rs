@@ -26,13 +26,24 @@
 //! decides nothing — the UI refetches the list, which is the only thing that
 //! can tell an adoptable folder from one that arrived with its manifest.
 
-use crate::events;
+use crate::progress;
 use notify::{Event, EventKind, RecursiveMode, Watcher};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+
+/// Where the watcher reports, and the runtime the Octane reload runs on.
+///
+/// Both come from whoever starts the watch — the window, in `lib.rs` and
+/// `workspace_set` — so this module names no Tauri type: the sink is the
+/// window's, wrapped as a [`crate::progress::ProgressSink`], and the runtime is
+/// the app's tokio handle, needed because the watcher's own thread is not async.
+#[derive(Clone)]
+pub struct Reporter {
+    pub sink: std::sync::Arc<dyn crate::progress::ProgressSink>,
+    pub runtime: tokio::runtime::Handle,
+}
 
 /// Holds the live watcher so it can be replaced.
 ///
@@ -52,12 +63,12 @@ impl Handle {
     ///
     /// The old watcher is dropped first: two watchers on overlapping trees
     /// would emit every change twice, and the debounce is per-watcher.
-    pub fn retarget(&self, app: &AppHandle, root: Option<PathBuf>) {
+    pub fn retarget(&self, reporter: &Reporter, root: Option<PathBuf>) {
         let Ok(mut slot) = self.0.lock() else { return };
         *slot = None;
 
         if let Some(root) = root {
-            *slot = start(app.clone(), root).ok();
+            *slot = start(reporter.clone(), root).ok();
         }
     }
 }
@@ -142,8 +153,8 @@ fn folder_for(projects: &Path, changed: &Path) -> Option<String> {
 }
 
 /// Start watching. The returned watcher must be kept alive — dropping it stops
-/// the watch, which is why it is parked in Tauri's managed state.
-pub fn start(app: AppHandle, root: PathBuf) -> notify::Result<notify::RecommendedWatcher> {
+/// the watch, which is why it is parked in the app's managed state.
+pub fn start(reporter: Reporter, root: PathBuf) -> notify::Result<notify::RecommendedWatcher> {
     // Nothing to watch before a project tree is chosen. `NotFound` rather than
     // a silent no-op: `retarget` stores the result, and a watcher that quietly
     // watches nothing has exactly one symptom — edits stop prompting a
@@ -206,8 +217,8 @@ pub fn start(app: AppHandle, root: PathBuf) -> notify::Result<notify::Recommende
                     // projects is not a site, and `adoptable` would not offer
                     // it either.
                     if watched.join(&folder).is_dir() && known.insert(folder.clone()) {
-                        events::emit(
-                            &app,
+                        progress::emit(
+                            reporter.sink.as_ref(),
                             "folder:appeared",
                             serde_json::json!({
                                 "folder": folder,
@@ -229,7 +240,11 @@ pub fn start(app: AppHandle, root: PathBuf) -> notify::Result<notify::Recommende
                             .retain(|(_, at)| now.duration_since(*at) < crate::octane::DEBOUNCE);
                         if !reloaded.iter().any(|(p, _)| p == &project) {
                             reloaded.push((project.clone(), now));
-                            crate::octane::reload_if_enabled(&app, project);
+                            crate::octane::reload_if_enabled(
+                                &reporter.sink,
+                                &reporter.runtime,
+                                project,
+                            );
                         }
                     }
                 }
@@ -245,8 +260,8 @@ pub fn start(app: AppHandle, root: PathBuf) -> notify::Result<notify::Recommende
                 }
                 last.push((project.clone(), now));
 
-                events::emit(
-                    &app,
+                progress::emit(
+                    reporter.sink.as_ref(),
                     "manifest:changed",
                     serde_json::json!({
                         "project": project,

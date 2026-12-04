@@ -123,7 +123,7 @@ pub fn install() -> Vec<PathBuf> {
     }
 
     let present: Vec<PathBuf> = candidates(
-        dirs::home_dir().as_deref(),
+        crate::appdir::home().as_deref(),
         crate::tooling::bin_dir().as_deref(),
     )
     .into_iter()

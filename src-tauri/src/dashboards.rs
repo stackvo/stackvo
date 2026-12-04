@@ -229,26 +229,10 @@ pub fn env_value(dir: &Path, key: &str) -> Option<String> {
 /// with a repeated key and reporting the first would name a value the
 /// application is not using.
 pub fn value_in(text: &str, key: &str) -> Option<String> {
-    let mut found = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((name, value)) = line.split_once('=') else {
-            continue;
-        };
-        if name.trim().eq_ignore_ascii_case(key) {
-            found = Some(
-                value
-                    .trim()
-                    .trim_matches(['"', '\''])
-                    .to_ascii_lowercase()
-                    .to_string(),
-            );
-        }
-    }
-    found
+    crate::config::assignments(text)
+        .filter(|(name, _)| name.eq_ignore_ascii_case(key))
+        .last()
+        .map(|(_, value)| value.trim_matches(['"', '\'']).to_ascii_lowercase())
 }
 
 // ------------------------------------------------------------- the schedule
@@ -593,7 +577,7 @@ mod tests {
     fn the_offered_jobs_pass_the_schedules_own_validation() {
         for job in [snapshot_job(), prune_job()] {
             crate::cron::validate(std::slice::from_ref(&job))
-                .unwrap_or_else(|e| panic!("{}: {e}", job.label));
+                .unwrap_or_else(|e| panic!("{}: {}", job.label, e.message));
         }
     }
 

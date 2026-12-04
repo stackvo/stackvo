@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Localisation pane, mounted.
@@ -24,22 +22,9 @@ const setLocale = vi.fn();
 /** What the backend answers, per test. */
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          const reply = replies[name];
-          return Promise.resolve(typeof reply === 'function' ? reply(...args) : (reply ?? null));
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { fallback: null })
+);
 
 vi.mock('@/i18n', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -50,8 +35,6 @@ const { i18n } = await import('@/i18n');
 const LocalisationPane = (await import('@/components/settings/LocalisationPane.vue')).default;
 const { useAppearanceStore } = await import('@/stores/appearance');
 
-const vuetify = createVuetify({ components, directives });
-
 async function render() {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -61,7 +44,7 @@ async function render() {
 
   const wrapper = mount(LocalisationPane, {
     attachTo: host,
-    global: { plugins: [pinia, vuetify, i18n] },
+    global: globalOptions({ pinia }),
   });
 
   await wrapper.vm.$nextTick();

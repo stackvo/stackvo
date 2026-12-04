@@ -26,6 +26,8 @@
 //! pretended otherwise would be the lie `platform_matrix_claims.rs` refuses to
 //! tell about its four manual counts.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 
 fn repo_root() -> PathBuf {
@@ -37,28 +39,9 @@ fn read(relative: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {}: {e}", path.display()))
 }
 
-/// Every `.rs` directly under `src/`, with its name.
+/// Every module under `src/`, with its name — the command layer as one entry.
 fn sources() -> Vec<(String, String)> {
-    let dir = repo_root().join("src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .expect("src/ is readable")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "rs"))
-        .collect();
-    files.sort();
-    files
-        .into_iter()
-        .map(|path| {
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or_default()
-                .to_string();
-            let text = std::fs::read_to_string(&path).expect("a readable source file");
-            (name, text)
-        })
-        .collect()
+    common::modules()
 }
 
 /// Production code only — a `#[cfg(test)]` module is allowed a bare tree, and

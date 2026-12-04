@@ -484,6 +484,11 @@ pub struct Replay {
     pub restored: Option<String>,
 }
 
+/// A recording this app will not replay, with the reason.
+fn unsupported(message: impl Into<String>) -> crate::error::Error {
+    crate::error::Error::new(crate::error::Code::Unsupported, message)
+}
+
 /// The path a recording could be replayed at, or why it cannot be.
 ///
 /// ## What a recording actually holds
@@ -498,16 +503,16 @@ pub struct Replay {
 /// recorded; against any framework with CSRF it answers 419 and against one
 /// without it, it does something the person did not ask for. Producing a
 /// result that looks like an answer and is not is worse than saying no.
-pub fn replayable(report: &crate::spx::Report) -> std::result::Result<String, String> {
+pub fn replayable(report: &crate::spx::Report) -> crate::error::Result<String> {
     if report.cli {
-        return Err(format!(
+        return Err(unsupported(format!(
             "this recording is a command run{}, not a request — replaying it would mean              running the command again, which is a different act from re-requesting a page",
             report
                 .command
                 .as_deref()
                 .map(|c| format!(" ({c})"))
                 .unwrap_or_default()
-        ));
+        )));
     }
 
     let Some(line) = report
@@ -516,7 +521,9 @@ pub fn replayable(report: &crate::spx::Report) -> std::result::Result<String, St
         .map(str::trim)
         .filter(|l| !l.is_empty())
     else {
-        return Err("this recording does not name a request, so there is nothing to send".into());
+        return Err(unsupported(
+            "this recording does not name a request, so there is nothing to send",
+        ));
     };
 
     // `GET /checkout?step=2`. Anything else is left alone rather than guessed
@@ -527,15 +534,15 @@ pub fn replayable(report: &crate::spx::Report) -> std::result::Result<String, St
     };
 
     if !method.eq_ignore_ascii_case("GET") {
-        return Err(format!(
+        return Err(unsupported(format!(
             "this recording is `{line}`. Only the request line was recorded — not its body,              its headers or its session — and a {} replayed without them is a different              request, which is usually answered with a redirect or a 419 rather than the page",
             if method.is_empty() { "request" } else { method }
-        ));
+        )));
     }
     if !path.starts_with('/') {
-        return Err(format!(
+        return Err(unsupported(format!(
             "this recording names `{line}`, which is not a path this app will send"
-        ));
+        )));
     }
 
     Ok(path.to_string())
@@ -556,7 +563,7 @@ pub fn replayable(report: &crate::spx::Report) -> std::result::Result<String, St
 pub fn replayable_with<'a>(
     report: &crate::spx::Report,
     sessions: &'a [crate::capture::Session],
-) -> std::result::Result<(String, Option<&'a crate::capture::Session>), String> {
+) -> crate::error::Result<(String, Option<&'a crate::capture::Session>)> {
     let line = report.request.as_deref().map(str::trim).unwrap_or_default();
     let session = crate::capture::matching(sessions, line, report.recorded_at);
 
@@ -790,6 +797,60 @@ fn findings(
     out
 }
 
+/// `request_explain`'s logic, free of Tauri `State` — see
+/// [`crate::timeline::build_timeline`] for why it lives below the command layer.
+pub async fn explain_request(
+    root: &std::path::Path,
+    project: &str,
+    key: &str,
+    service: Option<&str>,
+) -> crate::error::Result<Explanation> {
+    let root = root.to_path_buf();
+    crate::workspace::project_dir(&root, project)?;
+    crate::spx::check_key(key)?;
+
+    let reports = crate::spx::list(&root, project);
+    let report = reports
+        .iter()
+        .find(|report| report.key == key)
+        .ok_or_else(|| crate::error::Error::not_found(format!("report {key}")))?;
+
+    // The whole hotspot list, not the twenty-five a screen shows: a request
+    // whose driver frames all sit below the top of the list is exactly the one
+    // the split exists for, and computing it from a trimmed list would report
+    // it as pure PHP. `explain` does the trimming for the boundary.
+    let analysis = crate::spx::analyse(&root, project, key, usize::MAX).ok();
+
+    let (queries, recording) = match service {
+        Some(service) => match crate::querylog::read(&root, service).await {
+            Ok(session) => (session.entries, session.recording),
+            Err(_) => (Vec::new(), false),
+        },
+        None => (Vec::new(), false),
+    };
+
+    let dumps = crate::debugbridge::read_events(&root, project);
+    let mail = crate::mail::messages(&root, 100).await.unwrap_or_default();
+    let builtins = crate::spx::read_config(&root, project).builtins;
+
+    // The stretch this app watched, if it was this app that sent the request.
+    // Where there is one it replaces the arithmetic — see `explain::Window::of`
+    // for the premise it makes unnecessary.
+    let observed = crate::spx::read_observed(&root, project);
+
+    Ok(explain(
+        report,
+        analysis.as_ref(),
+        observed.get(key),
+        &queries,
+        recording,
+        &dumps,
+        &mail,
+        &reports,
+        builtins,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,7 +893,7 @@ mod tests {
         let mut r = report("k", 0, 100);
 
         r.request = Some("POST /checkout".into());
-        let why = replayable(&r).unwrap_err();
+        let why = replayable(&r).unwrap_err().message;
         assert!(why.contains("POST /checkout"), "{why}");
         assert!(
             why.contains("session") && why.contains("419"),
@@ -841,7 +902,7 @@ mod tests {
 
         r.cli = true;
         r.command = Some("artisan queue:work".into());
-        let why = replayable(&r).unwrap_err();
+        let why = replayable(&r).unwrap_err().message;
         assert!(why.contains("artisan queue:work"), "{why}");
 
         r.cli = false;

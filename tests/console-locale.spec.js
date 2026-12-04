@@ -1,9 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The console panels can be pinned to a language of their own.
@@ -21,19 +19,13 @@ globalThis.ResizeObserver = class {
 globalThis.visualViewport = undefined;
 
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => {} }));
-vi.mock('@/lib/ipc', () => ({
-  // The real guard, not a stub — see views-render.spec.js.
-  asList: (value) => (Array.isArray(value) ? value : []),
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  api: new Proxy({}, { get: () => () => Promise.resolve(null) }),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies({}, { fallback: null })
+);
 
 const { default: LogView } = await import('@/components/LogView.vue');
 const { useAppearanceStore } = await import('@/stores/appearance');
 const { i18n } = await import('@/i18n');
-
-const vuetify = createVuetify({ components, directives });
 
 function mountPanel() {
   const pinia = createPinia();
@@ -42,7 +34,7 @@ function mountPanel() {
     store: useAppearanceStore(),
     wrapper: mount(LogView, {
       props: { container: 'stackvo-demo' },
-      global: { plugins: [pinia, vuetify, i18n] },
+      global: globalOptions({ pinia }),
     }),
   };
 }

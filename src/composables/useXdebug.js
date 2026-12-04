@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue';
-import { api } from '@/lib/ipc';
+import { api, asList } from '@/lib/ipc';
 
 /**
  * Xdebug, across its three layers: configured in the manifest, compiled into
@@ -59,4 +59,67 @@ export function useXdebug(name) {
   }
 
   return { status, busy, error, pending, load, toggle };
+}
+
+/**
+ * The IDE half.
+ *
+ * The values an IDE needs were already on the Xdebug pane — as strings to copy
+ * into a dialog by hand, which is exactly what every competitor's
+ * documentation asks for and what all five of them then name as the usual
+ * reason a breakpoint never hits. This writes them where it safely can, and
+ * shows them where it cannot.
+ *
+ * Lifted out of `XdebugPane.vue`.
+ */
+export function useIdeDebug(name) {
+  const ide = ref(null);
+  /** The id of the target being written or removed. */
+  const ideBusy = ref(null);
+  const ideError = ref(null);
+
+  /** The fact that is in no file: is the IDE actually listening? */
+  const listening = computed(() =>
+    Boolean(ide.value?.listener?.process || ide.value?.listener?.pid)
+  );
+
+  /** Rows first for the editor this project is actually opened in. */
+  const ideTargets = computed(() =>
+    [...asList(ide.value?.targets)].sort((a, b) => Number(b.detected) - Number(a.detected))
+  );
+
+  async function loadIde() {
+    ideError.value = null;
+    try {
+      ide.value = await api.ideDebugStatus(name.value);
+    } catch (e) {
+      // Not fatal to the pane: the switch above works without any of this, and
+      // a project whose directory has gone is a case the row cannot fix anyway.
+      ide.value = null;
+      ideError.value = e;
+    }
+  }
+
+  /**
+   * One write, then a re-read either way: a failed write may still have
+   * changed the file, and a row describing the old state would be a claim
+   * nobody checked. The row stays busy through the re-read.
+   */
+  async function change(target, fn) {
+    ideBusy.value = target.id;
+    ideError.value = null;
+    try {
+      await fn();
+    } catch (e) {
+      ideError.value = e;
+    } finally {
+      await loadIde();
+      ideBusy.value = null;
+    }
+  }
+
+  const writeIde = (target) => change(target, () => api.ideDebugApply(name.value, target.id));
+  const removeIde = (target) => change(target, () => api.ideDebugRemove(name.value, target.id));
+
+  return { ide, ideBusy, ideError, listening, ideTargets, loadIde, writeIde, removeIde };
 }

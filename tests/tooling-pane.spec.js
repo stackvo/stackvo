@@ -1,10 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import ToolingPane from '@/components/settings/ToolingPane.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The pane that edits a shell startup file and installs a downloaded binary.
@@ -26,10 +23,9 @@ const api = vi.hoisted(() => ({
   toolingRemove: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
-const vuetify = createVuetify({ components, directives });
-const mountPane = () => mount(ToolingPane, { global: { plugins: [vuetify, i18n] } });
+const mountPane = () => mount(ToolingPane, { global: globalOptions() });
 
 const BIN = '/Users/x/Library/Application Support/StackVo/bin';
 
@@ -71,7 +67,10 @@ const STATUS = {
       linked: null,
     },
   ],
-  shells: [shell(), shell({ id: 'fish', label: 'fish', exists: false, path: '/Users/x/.config/fish/config.fish' })],
+  shells: [
+    shell(),
+    shell({ id: 'fish', label: 'fish', exists: false, path: '/Users/x/.config/fish/config.fish' }),
+  ],
   tools: [
     tool(),
     tool({ id: 'docker', label: 'Docker', source: 'system', version: '29.7.2', offers: null }),

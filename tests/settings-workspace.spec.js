@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Workspace pane, mounted.
@@ -38,23 +36,9 @@ const replies = {};
 const calls = [];
 const dialog = { save: null, open: null };
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: (...args) => dialog.save?.(...args),
@@ -64,8 +48,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 const { i18n } = await import('@/i18n');
 const WorkspacePane = (await import('@/components/settings/WorkspacePane.vue')).default;
 const { useAppStore } = await import('@/stores/app');
-
-const vuetify = createVuetify({ components, directives });
 
 const PRESET = {
   name: 'team',
@@ -91,7 +73,7 @@ async function render(props = {}, { engineUp = true } = {}) {
   const wrapper = mount(WorkspacePane, {
     props,
     attachTo: host,
-    global: { plugins: [pinia, vuetify, i18n] },
+    global: globalOptions({ pinia }),
   });
 
   useAppStore(pinia).engine = engineUp ? { reachable: true } : null;

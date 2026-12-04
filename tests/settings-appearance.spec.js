@@ -1,9 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Appearance pane, mounted.
@@ -25,12 +23,9 @@ import * as directives from 'vuetify/directives';
 
 globalThis.visualViewport = undefined;
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy({}, { get: () => () => Promise.resolve(null) }),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies({}, { fallback: null })
+);
 
 const { i18n } = await import('@/i18n');
 const AppearancePane = (await import('@/components/settings/AppearancePane.vue')).default;
@@ -43,8 +38,6 @@ const {
   FONT_FAMILIES,
   STATUS_PALETTES,
 } = await import('@/lib/appearance');
-
-const vuetify = createVuetify({ components, directives });
 
 /**
  * One pinia, handed to `mount` and resolved explicitly.
@@ -62,7 +55,7 @@ async function render() {
 
   const wrapper = mount(AppearancePane, {
     attachTo: host,
-    global: { plugins: [pinia, vuetify, i18n] },
+    global: globalOptions({ pinia }),
   });
 
   await wrapper.vm.$nextTick();

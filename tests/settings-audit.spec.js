@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The pane that finally reads the audit trail.
@@ -22,28 +20,11 @@ globalThis.visualViewport = undefined;
 
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          const reply = replies[name];
-          if (reply === undefined) return Promise.resolve(null);
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { fallback: null })
+);
 
-const { i18n } = await import('@/i18n');
 const AuditPane = (await import('@/components/settings/AuditPane.vue')).default;
-
-const vuetify = createVuetify({ components, directives });
 
 const entry = (action, subject, outcome = 'ok', detail = undefined) => ({
   at: '2026-08-10T09:00:00Z',
@@ -59,7 +40,7 @@ const mountPane = async () => {
       components: { AuditPane },
       template: '<v-app><AuditPane /></v-app>',
     },
-    { global: { plugins: [vuetify, i18n] } }
+    { global: globalOptions() }
   );
   await flushPromises();
   return wrapper;

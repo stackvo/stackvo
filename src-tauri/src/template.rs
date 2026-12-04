@@ -296,30 +296,21 @@ pub fn variables(env: &crate::config::Env, root: &std::path::Path) -> BTreeMap<S
 
     #[cfg(unix)]
     {
-        // `id -u` / `id -g`, without spawning `id`.
+        let (uid, gid) = host_ids();
         vars.entry("HOST_UID".into())
-            .or_insert_with(|| unsafe { libc_getuid() }.to_string());
+            .or_insert_with(|| uid.to_string());
         vars.entry("HOST_GID".into())
-            .or_insert_with(|| unsafe { libc_getgid() }.to_string());
+            .or_insert_with(|| gid.to_string());
     }
 
     vars
 }
 
+/// The invoking user's uid and gid: `id -u` / `id -g`, without spawning `id`.
 #[cfg(unix)]
-unsafe fn libc_getuid() -> u32 {
-    extern "C" {
-        fn getuid() -> u32;
-    }
-    getuid()
-}
-
-#[cfg(unix)]
-unsafe fn libc_getgid() -> u32 {
-    extern "C" {
-        fn getgid() -> u32;
-    }
-    getgid()
+pub(crate) fn host_ids() -> (u32, u32) {
+    // SAFETY: both calls take no arguments, cannot fail and touch no memory.
+    unsafe { (libc::getuid(), libc::getgid()) }
 }
 
 /// The `awk` filter `include_module` pipes every rendered service template

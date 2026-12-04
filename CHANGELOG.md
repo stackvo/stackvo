@@ -53,6 +53,32 @@ versioning is [semver](https://semver.org/spec/v2.0.0.html).
   is in the event, and the build now hands it to the hook as
   `STACKVO_RELEASE_TAG` instead of asking; a push or a pull request still
   asks the API, as before.
+- **The supervisor watch is written back even after a panic.** The
+  Supervisor pane put its watch back with `if let Ok(…) = lock()`, so a
+  poisoned lock skipped the write without a word and restart counts and
+  flapping were lost. It goes through `recover` like every other lock on the
+  window's state. The test meant to forbid that pattern read the command
+  file only up to its first test module, about three thousand lines in, so
+  it never saw this one; it now reads the whole command layer.
+- **Regenerating no longer blocks an async worker.** Writing the generated
+  tree is synchronous file I/O and ran on a Tokio worker; it runs on the
+  blocking pool now, with its progress events carried back in order.
+- **Twenty-nine commands no longer run on the main thread.** Synchronous
+  commands that spawn a process or touch files ran on the thread that draws
+  the window, which froze until they returned; they are async commands now.
+- **A pane closed quickly no longer leaves its listener behind.** Octane's
+  pane, the Projects page and the log view subscribed to events
+  asynchronously, and one that unmounted before the subscription resolved
+  kept the listener for the life of the window. `useTauriEvent` drops a
+  subscription that lands after its component is gone.
+- **The dumps view no longer duplicates dumps.** Its one-second poll did not
+  wait for the previous read, so a slow read overlapped the next and the
+  same dumps were added twice. `usePolling` skips a tick while the previous
+  one is still running.
+- **The contract describes two commands and a type as they are.**
+  `project_validate` takes a `name` the contract did not list, and
+  `imports_scan_at` and the `Install` type accept `herd` and `ddev` sources
+  the contract left out.
 
 ### Added
 
@@ -97,6 +123,63 @@ versioning is [semver](https://semver.org/spec/v2.0.0.html).
   heading; the build rows pass it as `releaseBody`, and `preflight` asks for
   it first, so a tag whose version has no section stops before six runners
   are spent rather than after.
+
+### Changed
+
+- **Starting, stopping or restarting a project from an assistant is the same
+  operation as from the window and `stackvo`.** The MCP server's
+  `stackvo_project_start`, `stackvo_project_stop` and
+  `stackvo_project_restart` called Docker directly: the project's approved
+  `pre-stop` and `post-start` hooks did not run, and a restart was a stop
+  followed by a start. All three now run the hooks and the same lifecycle as
+  the window and the CLI, and a restart is a restart.
+  `stackvo_service_start` likewise creates the container of an enabled
+  service whose first start never finished, as the window's Start does,
+  instead of failing with "container not found"; a switched-off service is
+  answered the way the window answers it. `stackvo_generate` and
+  `stackvo generate` now wait for any regeneration already in progress
+  rather than writing the same files at the same time.
+- **`stackvo generate` reports the way the window does.** It emits the
+  window's own `generate:*` events, from the same body, instead of a progress
+  payload nothing else read.
+- **Dates follow the app's language, not the system's.** A Turkish window on
+  an English-language machine showed English dates; every date and time now
+  formats in the language the app is set to.
+- **The back end is layered, and the three surfaces share one path.**
+  `commands.rs` is the directory `commands/`: one Rust module split into a
+  file per subject the window manages, with `mod.rs` re-exporting all of
+  them, so no command's path or registration changed. Beside it are new
+  modules for what had no home: `state` (`AppState`), `app_events` (the
+  window's event sink — `events` no longer knows about Tauri), `background`
+  (the five background loops `lib.rs`'s setup used to hold), `ops` (one body
+  for a project's and an instance's lifecycle, the stack up and down, and
+  regenerating under a process-wide lock, called by the window, `stackvo` and
+  the MCP server alike), `inventory` (the project, service and catalogue
+  lists), `prefs` and `overlay` (the chain of compose overlays as one table).
+  Only the command layer and the entry band name a Tauri type, and
+  `architecture_claims.rs` fails on any other module that does. Repeated
+  helpers became shared ones — atomic writes, the `docker` and `git`
+  commands, the sidecar lookup, compose up/down arguments, the window's
+  one-operation guards (`AppState::project_op`, `stack_op`, `instance_op`).
+- **No component calls the back end itself.** Every view, pane and shared
+  component goes through a composable or a store, and ESLint now refuses an
+  import of `@/lib/ipc` from a `.vue` file as an error. Preferences have one
+  owner, the `prefs` store, so the file is read once and no copy of it falls
+  a write behind. What each pane repeated is a composable of its own:
+  `useTauriEvent`, `usePolling`, `useAsyncAction`, `useProjectActions`.
+  `App.vue` is split into its bar, its two drawers and its gates, and the
+  project page and Settings fetch a section's panes the first time it opens,
+  with the router's reload-once fallback when a chunk fails to load.
+- **Tests share their scaffolding.** The front-end specs mock the boundary
+  through `tests/support/ipc.js`, around the real `StackvoError` rather than a
+  stand-in that dropped its `code`, and mount through `tests/support/mount.js`;
+  the Rust and Node checks that read the crate as text list it through
+  `src-tauri/tests/common/` and `tools/rust-sources.mjs`, which read
+  `commands/` as one module rather than skipping it.
+- **CI sets up once.** The toolchain, Node, Linux headers, rust-cache,
+  `npm ci` and sidecar stubs every job repeated are the composite action
+  `.github/actions/setup-stackvo`, and the lock-file downgrade check runs in
+  CI rather than only in the pre-push hook, which `SKIP_BEFORE_PUSH` bypasses.
 
 ### Security
 

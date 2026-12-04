@@ -1,19 +1,24 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useRouter } from 'vue-router';
 import { useInventoryStore } from '@/stores/inventory';
 import { useOperationsStore } from '@/stores/operations';
+import { useAdoption, IMPORT_SOURCES } from '@/composables/useAdoption';
 import { useFavourites } from '@/composables/useFavourites';
 import { useHostsPrompt } from '@/composables/useHostsPrompt';
+import { useProjectRowActions } from '@/composables/useProjectRowActions';
+import { useTauriEvent } from '@/composables/useTauriEvent';
+import { useWorktreeIndex } from '@/composables/useWorktrees';
 import { useAppStore } from '@/stores/app';
 import { parentDomain, runtimeLook } from '@/lib/manifest';
-import { bytes } from '@/lib/format';
-import { EVENTS, listenAll, REFRESH_TRIGGERS } from '@/lib/events';
-import { api, asList } from '@/lib/ipc';
+import { EVENTS, REFRESH_TRIGGERS } from '@/lib/events';
 import PageLayout from '@/components/PageLayout.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import HostsDialog from '@/components/HostsDialog.vue';
+import ProjectDeleteDialog from '@/components/ProjectDeleteDialog.vue';
+import UnmanagedDialog from '@/components/UnmanagedDialog.vue';
+import ComposeMigrationDialog from '@/components/ComposeMigrationDialog.vue';
 
 const { t } = useI18n();
 const router = useRouter();
@@ -33,7 +38,6 @@ const hostsFixFor = ref(null);
 useHostsPrompt((domain) => (hostsFixFor.value = domain));
 
 const deleteTarget = ref(null);
-const deleteFiles = ref(false);
 
 /*
  * There is no `staleManifests` set any more, and that is the point.
@@ -50,24 +54,10 @@ const deleteFiles = ref(false);
  */
 
 /**
- * Which of these projects are worktrees, by name (N).
- *
- * Read once for the page rather than joined into `projects_list`: a worktree is
- * a project and the list has no business carrying a second identity for it, but
- * a row that does not say `branch of shop` leaves two unrelated-looking entries
- * where there is one application on two branches.
- *
- * Failure is silence. This is a label; a workspace whose worktree file cannot
- * be read should still show its projects.
+ * Which of these projects are worktrees, by name (N) — read once for the page;
+ * see `useWorktreeIndex`.
  */
-const worktrees = ref(new Map());
-async function loadWorktrees() {
-  try {
-    worktrees.value = new Map(asList(await api.worktreeList()).map((w) => [w.name, w]));
-  } catch {
-    worktrees.value = new Map();
-  }
-}
+const { worktrees, load: loadWorktrees } = useWorktreeIndex();
 
 /**
  * Rows grouped by parent domain, but only where a parent means something.
@@ -311,98 +301,15 @@ const headers = computed(() => [
 ]);
 
 /**
- * The terminal the user chose in Settings, on this container.
- *
- * There used to be a second, in-app terminal in a dialog. Two terminals with
- * different behaviour for the same button is a coin toss for the reader, and
- * the external one is the one with scrollback, tabs and a profile.
+ * The row's acts — its columns and its overflow menu — and the delete the
+ * dialog confirms. The hosts review and the delete dialog are this page's, so
+ * the two menu entries that open them hand back here.
  */
-async function openTerminal(project) {
-  actionError.value = null;
-  try {
-    await api.terminalOpenExternal({ kind: 'container', name: project.containerName });
-  } catch (e) {
-    actionError.value = e;
-  }
-}
-
-/**
- * Run a row action with the row marked busy.
- *
- * On success the flag is left for the event stream to clear, which is what
- * keeps the row honest when something else acts on the project — another
- * window, the watcher, a container that stopped on its own.
- *
- * That only works if `fn` runs a command whose events carry **the project's
- * own name** as their subject. Start, stop, restart, build and delete all do.
- * A command that reports under something else has to clear the flag itself —
- * see `regenerate`.
- */
-async function act(project, fn) {
-  actionError.value = null;
-  ops.markBusy(project.name, true);
-  try {
-    await fn(project.name);
-  } catch (e) {
-    actionError.value = e;
-    ops.markBusy(project.name, false);
-  }
-}
-
-async function confirmDelete() {
-  const project = deleteTarget.value;
-  deleteTarget.value = null;
-  await act(project, (n) => api.projectDelete(n, deleteFiles.value));
-  deleteFiles.value = false;
-}
-
-/**
- * Re-render the generated tree after a manifest changed underneath us.
- *
- * Not `act`, and the reason is the subject. `generate_run` reports under the
- * SCOPE it was handed — every one of its events carries `"projects"` — so the
- * flag `act` sets under the project's name has nothing coming to clear it. The
- * regenerate finished, said so, and the row's button spun for ever.
- *
- * Cleared in `finally` here instead, which is sound because `generate_run`
- * awaits the whole render before it resolves: the promise settling means the
- * files are written, not that the work was accepted.
- *
- * The badge needs no clearing. It is `item.generatedStale`, measured from the
- * files, so reloading the list after a successful render is what turns it off
- * — and a render that failed leaves it on, which is correct and used not to
- * be: `act` swallows the error, so the marker came off either way.
- */
-async function regenerate(project) {
-  actionError.value = null;
-  ops.markBusy(project.name, true);
-  try {
-    await api.generateRun('projects');
-    await inventory.loadProjects();
-  } catch (e) {
-    actionError.value = e;
-  } finally {
-    ops.markBusy(project.name, false);
-  }
-}
-
-/**
- * The stale-manifest badge does whichever half is actually outstanding.
- *
- * It used to regenerate, always, and that was the weaker of the two acts: a
- * project with an image already built keeps running the old one, so the files
- * on disk agree with `stackvo.json`, the badge goes out, and the container is
- * still the thing it was. The badge said "changed — regenerate to apply it",
- * and regenerating did not apply it.
- *
- * So: built means rebuild — regenerate, build the image, recreate the container
- * — and unbuilt means regenerate, because there is nothing to rebuild yet and
- * pulling a base image is not what a badge click should start.
- */
-function applyChange(project) {
-  if (!project.built) return regenerate(project);
-  return act(project, (n) => api.projectBuild(n));
-}
+const { build, start, stop, restart, openSite, openTerminal, remove, applyChange, rowActions } =
+  useProjectRowActions(actionError, {
+    onFixHosts: (domain) => (hostsFixFor.value = domain),
+    onDelete: (project) => (deleteTarget.value = project),
+  });
 
 /**
  * What the runtime cell says: a glyph, a name and a version — and, for PHP, the
@@ -437,471 +344,16 @@ function runtimeOf(item) {
 }
 
 /**
- * Hand a project's directory to something outside the app.
- *
- * Reported rather than swallowed: "open in editor" fails on a machine with no
- * editor configured, and a menu item that does nothing at all and says nothing
- * at all is indistinguishable from one that worked silently.
+ * Code on this machine StackVo is not running — adoptable folders, other tools'
+ * sites, compose files — counted on the overflow button and listed in
+ * `UnmanagedDialog`. One instance for both, so the badge counts what the dialog
+ * shows.
  */
-async function reveal(fn, project) {
-  actionError.value = null;
-  try {
-    await fn(project.path);
-  } catch (e) {
-    actionError.value = e;
-  }
-}
+const adoption = useAdoption(actionError);
+const { unmanagedOpen, unmanagedCount, pickInstall, loadAdoptable, loadImports } = adoption;
 
-/**
- * Everything a row can do, in words, for the overflow menu at the end of it.
- *
- * The conditions are the columns' own and are read from the same item, because
- * a menu that offers a restart on a stopped container — or hides a rebuild the
- * column beside it is showing — is a menu that has to be kept in step by hand.
- * Written once here, both the row and the menu answer from it.
- *
- * `divider: true` entries are rendered as rules rather than items. The
- * destructive one is below a rule and last, which is the only placement that
- * survives somebody opening this menu quickly.
- *
- * One thing on the detail page's toolbar is deliberately not here: the quick
- * commands — artisan, composer, npm. They are read out of each project's own
- * files, so offering them on a row would mean fetching a command catalogue per
- * project for a table nobody has opened a menu on yet, and they would arrive as
- * a menu inside a menu. They stay where the project is already loaded.
- */
-function rowActions(item) {
-  const busy = ops.isBusy(item.name);
-  const out = [];
-
-  // The control column's three states, which are one button that means a
-  // different thing in each. Named, they stop being one button.
-  if (!item.built) {
-    out.push({
-      key: 'build',
-      icon: 'mdi-hammer-wrench',
-      title: t('projectsView.menu.build'),
-      disabled: busy || !app.engineUp || !item.manifestValid,
-      run: () => act(item, (n) => api.projectBuild(n)),
-    });
-  } else if (item.running) {
-    out.push({
-      key: 'stop',
-      icon: 'mdi-stop',
-      title: t('projectsView.menu.stop'),
-      disabled: busy,
-      run: () => act(item, api.projectStop),
-    });
-  } else {
-    out.push({
-      key: 'start',
-      icon: 'mdi-play',
-      title: t('projectsView.menu.start'),
-      disabled: busy || !app.engineUp,
-      run: () => act(item, api.projectStart),
-    });
-  }
-
-  if (item.running) {
-    out.push({
-      key: 'restart',
-      icon: 'mdi-restart',
-      title: t('projectsView.menu.restart'),
-      disabled: busy,
-      run: () => act(item, api.projectRestart),
-    });
-  }
-
-  if (item.built) {
-    out.push({
-      key: 'rebuild',
-      icon: 'mdi-hammer-wrench',
-      title: t('projectsView.rebuild'),
-      disabled: busy || !app.engineUp || !item.manifestValid,
-      run: () => act(item, (n) => api.projectBuild(n)),
-    });
-  }
-
-  // Never had a column. It was a small blue icon beside the domain that you had
-  // to know was clickable, which is not a way to offer the act that makes a
-  // changed manifest take effect.
-  if (item.generatedStale) {
-    out.push({
-      key: 'apply',
-      icon: 'mdi-sync-alert',
-      title: t('projectsView.menu.apply'),
-      disabled: busy,
-      run: () => applyChange(item),
-    });
-  }
-
-  out.push({ key: 'sep-open', divider: true });
-
-  if (item.domain && item.running && item.domainConfigured) {
-    out.push({
-      key: 'open',
-      icon: 'mdi-open-in-new',
-      title: t('projectsView.colOpen'),
-      run: () => api.openInBrowser(`https://${item.domain}`),
-    });
-  }
-
-  // Same condition as the hosts warning beside the domain, and the same fix.
-  if (item.domain && !item.domainConfigured) {
-    out.push({
-      key: 'hosts',
-      icon: 'mdi-alert-circle',
-      colour: 'warning',
-      title: t('projectsView.menu.fixHosts'),
-      run: () => (hostsFixFor.value = item.domain),
-    });
-  }
-
-  // The two the detail page's toolbar had and this row did not. Both act on
-  // `path`, which the row has been carrying since `projects_list` first
-  // answered — there was nothing to fetch, only nothing offering them.
-  out.push({
-    key: 'editor',
-    icon: 'mdi-code-tags',
-    title: t('detail.openInEditor'),
-    run: () => reveal(api.openInEditor, item),
-  });
-
-  out.push({
-    key: 'folder',
-    icon: 'mdi-folder-open',
-    title: t('detail.openFolder'),
-    run: () => reveal(api.openFolder, item),
-  });
-
-  if (item.running) {
-    out.push({
-      key: 'terminal',
-      icon: 'mdi-console',
-      title: t('detail.externalTerminal'),
-      run: () => openTerminal(item),
-    });
-  }
-
-  out.push({
-    key: 'detail',
-    icon: 'mdi-open-in-app',
-    title: t('projectsView.colDetail'),
-    run: () => router.push(`/projects/${item.name}`),
-  });
-
-  out.push({ key: 'sep-delete', divider: true });
-  out.push({
-    key: 'delete',
-    icon: 'mdi-delete',
-    colour: 'error',
-    title: t('projectsView.colDelete'),
-    disabled: busy,
-    run: () => (deleteTarget.value = item),
-  });
-
-  return out;
-}
-
-/**
- * Folders under `projects/` with no `stackvo.json`.
- *
- * Behind the overflow menu now, with a count on the button. They used to sit
- * as a strip above the table, and the reason for that was real — they are
- * invisible everywhere else in the app, which is exactly why they accumulate;
- * on the checkout this was first written against there were eleven of them,
- * three of which were Laravel applications.
- *
- * What paid for the move is that the strip cost every reader vertical space on
- * every visit for a job most people do once. The count is the half worth
- * keeping: a badge still says "there are eleven", so the thing that must not
- * become invisible does not, and the panels themselves are one click away
- * rather than permanently above the table.
- */
-const adoptable = ref([]);
-const adopting = ref(null);
-
-async function loadAdoptable() {
-  try {
-    adoptable.value = asList(await api.projectAdoptable());
-  } catch {
-    // A missing workspace is already reported by the requirements gate.
-    adoptable.value = [];
-  }
-}
-
-/**
- * Sites belonging to XAMPP or Laragon.
- *
- * Beside the adoptable folders rather than in a wizard of its own: both
- * questions are "there is code on this machine StackVo is not running", so
- * they share one panel and one entry point.
- */
-const installs = ref([]);
-const importing = ref(null);
-const importMove = ref(false);
-
-/**
- * The panel both of them live in.
- *
- * A dialog rather than a menu full of expansion panels: adopting is a decision
- * per folder, made against evidence — the detected runtime, the files it was
- * read from, the size of what would be copied — and a menu that has to stay
- * open while you read three lines per row and then flip a destructive switch
- * is a menu being used as a window.
- */
-const unmanagedOpen = ref(false);
-
-/**
- * What the button's badge counts.
- *
- * Sites already taken are left out: they are listed so you can see the import
- * worked, not because there is anything left to do about them, and counting
- * them would leave the badge showing a number that no amount of work clears.
- */
-const unmanagedCount = computed(
-  () =>
-    adoptable.value.length +
-    installs.value.reduce((n, i) => n + i.sites.filter((s) => !s.taken).length, 0)
-);
-
-/**
- * An installation somewhere the well-known paths do not look.
- *
- * The defaults are installer defaults and people move things — and without
- * this the answer for somebody with XAMPP on a second drive is "StackVo says I
- * do not have XAMPP", which is worse than no scan at all.
- */
-/**
- * The tools a person can point at (L).
- *
- * All seven, and two of them are only reachable this way: Valet is a composer
- * package on PATH and Sail is one inside each project, so neither has an
- * installation directory for the scan to find. The list used to be the two that
- * were written first — which meant somebody whose MAMP is not in
- * /Applications had no way to say so.
- *
- * Held against the Rust list by `foreign_import.rs`, because that failure is
- * silent in both directions: an id here the backend refuses is a button that
- * errors, and a source the backend reads with no id here is a tool nobody can
- * point at.
- */
-const IMPORT_SOURCES = ['xampp', 'laragon', 'mamp', 'valet', 'sail', 'herd', 'ddev'];
-
-/**
- * Only the installations that turned something up.
- *
- * A scan records the tool it found even when there is nothing under it, and a
- * heading reading "0 sites from laragon" answers a question nobody asked. Used
- * for the dialog's emptiness too: an install with no sites is not content.
- */
-const importedInstalls = computed(() => installs.value.filter((i) => i.sites.length));
-
-async function pickInstall(source) {
-  const { open } = await import('@tauri-apps/plugin-dialog');
-  const path = await open({ directory: true, multiple: false });
-  if (!path) return;
-
-  actionError.value = null;
-  try {
-    const found = await api.importsScanAt(source, path);
-    if (!found) {
-      actionError.value = { code: 'NOT_FOUND', message: t('imports.notThere', { source }) };
-      return;
-    }
-    // Replaces a previous answer for the same path rather than stacking, so
-    // pointing at the same folder twice does not list its sites twice.
-    installs.value = [...installs.value.filter((i) => i.path !== found.path), found];
-    // The scan can be started from the menu, where the panel that holds the
-    // result is not on screen. Finding sites and showing nothing reads as the
-    // folder having been rejected.
-    unmanagedOpen.value = true;
-  } catch (e) {
-    actionError.value = e;
-  }
-}
-
-async function loadImports() {
-  try {
-    installs.value = asList(await api.importsScan());
-  } catch {
-    // Nothing installed is the ordinary case, not a failure to report.
-    installs.value = [];
-  }
-}
-
-/**
- * Copy the site in, then adopt it exactly as any other folder is adopted.
- *
- * Two calls rather than one command that does both, and deliberately: adoption
- * already validates the manifest, applies the name rules and asks the schema
- * whether the result is legal. An importer with its own manifest writer would
- * be a second set of those rules to keep in step.
- */
-async function importSite(install, site) {
-  importing.value = site.path;
-  actionError.value = null;
-  try {
-    await api.importsTake(site.path, site.name, importMove.value);
-    // The domain only when the other tool actually said one. Laragon writes a
-    // vhost per site; XAMPP serves by path, so there is nothing to carry and
-    // adoption falls back to the suffix like every other project.
-    await api.projectAdopt(site.name, null, site.domain ? { domain: site.domain } : undefined);
-    await Promise.all([inventory.loadProjects(), loadAdoptable(), loadImports()]);
-  } catch (e) {
-    actionError.value = e;
-  } finally {
-    importing.value = null;
-  }
-}
-
-async function adopt(folder) {
-  adopting.value = folder.name;
-  actionError.value = null;
-  try {
-    // No spec: the Rust side re-detects and validates against the same schema
-    // project_create uses. Passing the detection back would let a stale reading
-    // from before an edit be the thing that gets written.
-    await api.projectAdopt(folder.name);
-    await Promise.all([inventory.loadProjects(), loadAdoptable()]);
-  } catch (e) {
-    actionError.value = e;
-  } finally {
-    adopting.value = null;
-  }
-}
-
-/**
- * Every folder in the list, in one press.
- *
- * The park half. The list is already the park — the project directory
- * is what Herd and Valet mean by one, and every child of it is here with its
- * detected runtime beside it. What was missing is that adopting them was one
- * click per row, and the machine this was written against had eleven.
- *
- * One call rather than a loop over `adopt`, and the difference is not
- * ergonomic: each adoption regenerates the whole projects scope under a global
- * lock and can raise the system password prompt for its hosts entry, so eleven
- * calls are eleven full generates and up to eleven prompts. The batch writes
- * every manifest first, generates once, and writes the hosts file once.
- *
- * The ones with nothing in them are left out here as well as skipped there.
- * The backend has to defend itself — the CLI and the MCP server reach the same
- * command — but sending a folder we already know will be passed over would
- * report a skip the user could not have avoided.
- */
-const adoptingAll = ref(false);
-const adoptReport = ref(null);
-
-const adoptableWithFiles = computed(() => adoptable.value.filter((f) => f.hasFiles));
-
-/**
- * A passed-over folder, in the reader's language where that is possible.
- *
- * `code` and not the prose. The two skips are a closed set the backend decides,
- * and `reason` is the same thing in English for a log; a failure's reason came
- * from somewhere else entirely and there is nothing to translate it against, so
- * it is shown as it arrived — the way every other backend message in this view
- * is.
- */
-function passedReason(row) {
-  if (row.code === 'already_managed') return t('adopt.reason.alreadyManaged');
-  if (row.code === 'empty') return t('adopt.reason.empty');
-  return row.reason;
-}
-
-async function adoptAll() {
-  const names = adoptableWithFiles.value.map((f) => f.name);
-  if (!names.length) return;
-
-  adoptingAll.value = true;
-  actionError.value = null;
-  adoptReport.value = null;
-  try {
-    const batch = await api.projectAdoptMany(names);
-    // Kept only when there is something to say. All of them adopted is what
-    // the emptied list already shows, and a summary repeating it is a line
-    // people learn to dismiss without reading.
-    const passed = asList(batch.results).filter((r) => r.outcome !== 'adopted');
-    adoptReport.value = passed.length ? { adopted: batch.adopted, passed } : null;
-    await Promise.all([inventory.loadProjects(), loadAdoptable()]);
-  } catch (e) {
-    actionError.value = e;
-  } finally {
-    adoptingAll.value = false;
-  }
-}
-
-/**
- * Reading a folder's own `docker-compose.yml` before adopting it.
- *
- * Detection reads the code and gets runtime, framework and document root. The
- * compose file records what its author decided — the PHP version, the domain,
- * the extensions, and the backing services, which no marker file states at all.
- * Adopting without it produces a project that builds and then cannot reach its
- * database.
- *
- * Reviewed before applied: the diff covers a manifest *and* somebody's `.env`,
- * which is more than an adoption has ever written in one go.
- */
-const migration = ref(null);
-const migrationFor = ref('');
-const migrationBusy = ref(false);
-
-async function scanCompose(folder) {
-  migrationBusy.value = true;
-  actionError.value = null;
-  migrationFor.value = folder.name;
-  try {
-    migration.value = await api.migrateScan(folder.name);
-  } catch (e) {
-    migration.value = null;
-    migrationFor.value = '';
-    actionError.value = e;
-  } finally {
-    migrationBusy.value = false;
-  }
-}
-
-async function applyMigration() {
-  migrationBusy.value = true;
-  actionError.value = null;
-  try {
-    await api.migrateApply(migrationFor.value);
-    migration.value = null;
-    migrationFor.value = '';
-    await Promise.all([inventory.loadProjects(), loadAdoptable()]);
-  } catch (e) {
-    actionError.value = e;
-  } finally {
-    migrationBusy.value = false;
-  }
-}
-
-function closeMigration() {
-  migration.value = null;
-  migrationFor.value = '';
-}
-
-/** The conclusions worth a row. Anything the file did not state is left out
- *  rather than shown as a blank — an empty cell reads as "it said nothing"
- *  only if you already know the row was optional. */
-const migrationFields = computed(() => {
-  const m = migration.value?.migration;
-  if (!m) return {};
-  const rows = {
-    runtime: m.runtime,
-    server: m.server,
-    phpVersion: m.phpVersion,
-    nodeVersion: m.nodeVersion,
-    documentRoot: m.documentRoot,
-    domain: m.domain,
-    extensions: m.extensions.length ? m.extensions.join(', ') : null,
-  };
-  return Object.fromEntries(Object.entries(rows).filter(([, v]) => v));
-});
-
-let teardown = null;
+/** Dropped on unmount, including any subscription still resolving then. */
+const events = useTauriEvent();
 
 onMounted(async () => {
   favourites.load();
@@ -910,13 +362,13 @@ onMounted(async () => {
   loadImports();
   loadWorktrees();
 
-  const offRefresh = await listenAll(REFRESH_TRIGGERS, () => {
-    inventory.loadProjects();
-    // A worktree arriving or leaving is a project arriving or leaving, and it
-    // travels on the same events — so the badge is refreshed by the same nudge
-    // rather than by a second subscription that could drift out of step.
-    loadWorktrees();
-  });
+  // The list itself is reloaded by the shell, which listens to the same
+  // events; a second `loadProjects` here was the same request twice.
+  //
+  // A worktree arriving or leaving is a project arriving or leaving, and it
+  // travels on the same events — so the badge is refreshed by the same nudge
+  // rather than by a second subscription that could drift out of step.
+  await events.on(REFRESH_TRIGGERS, () => loadWorktrees());
 
   // The watcher reports a manifest change; it does not regenerate. Rebuilding a
   // container under someone who is mid-edit is worse than the staleness.
@@ -924,9 +376,9 @@ onMounted(async () => {
   // The event is a nudge to look again, not the answer: whether the project is
   // actually behind its generated output is `generatedStale`, which the reload
   // brings back with the row.
-  const offManifest = await listenAll(['manifest:changed'], () => inventory.loadProjects());
+  await events.on(['manifest:changed'], () => inventory.loadProjects());
 
-  const offHosts = await listenAll(['hosts:changed'], () => inventory.loadProjects());
+  await events.on(['hosts:changed'], () => inventory.loadProjects());
 
   // A folder arriving in the parked directory. This is what makes the badge a
   // live number instead of one from whenever the view last mounted: clone a
@@ -936,20 +388,11 @@ onMounted(async () => {
   // Refetch rather than believe the payload. The event names a folder that
   // appeared; only `project_adoptable` can say whether it is adoptable, and a
   // clone of a repository that ships its own `stackvo.json` is not.
-  const offFolder = await listenAll(EVENTS.folder, () => {
+  await events.on(EVENTS.folder, () => {
     loadAdoptable();
     inventory.loadProjects();
   });
-
-  teardown = () => {
-    offRefresh();
-    offManifest();
-    offHosts();
-    offFolder();
-  };
 });
-
-onUnmounted(() => teardown?.());
 </script>
 
 <template>
@@ -1073,417 +516,10 @@ onUnmounted(() => teardown?.());
       @close="actionError = null"
     />
 
-    <!-- Unmanaged code ---------------------------------------------------- -->
-    <!-- Real code sitting in projects/ with no stackvo.json, and sites
-         belonging to XAMPP or Laragon. Both are invisible everywhere else in
-         the app, which is why they accumulate; the badge on the overflow
-         button is what keeps them from being invisible here too. -->
-    <!-- Fixed, both ways. Two accordions that each grew and shrank as they were
-         opened made a window that changed size while it was being read; the
-         dialog now takes one shape and its body scrolls inside it. Vuetify caps
-         both against the viewport, so a short screen still gets a whole
-         dialog. -->
-    <v-dialog v-model="unmanagedOpen" width="820" height="560" scrollable>
-      <v-card>
-        <v-card-title class="d-flex align-center ga-2">
-          <v-icon size="20">mdi-folder-search-outline</v-icon>
-          {{ t('unmanaged.title') }}
-        </v-card-title>
-        <!-- Wraps. Vuetify clips a card subtitle to one line, and this one is a
-             sentence: it shipped as "…ve XAMPP ya da Laragon'a …", which ends
-             before it has said the second of the two things it is there to
-             name. -->
-        <v-card-subtitle class="text-caption pb-2 dialog-lede">
-          {{ t('unmanaged.explain') }}
-        </v-card-subtitle>
-
-        <v-divider />
-
-        <v-card-text class="pa-0">
-          <!-- The same error as the page's, and deliberately the same ref: an
-               import that fails while this is open would otherwise report it
-               behind the dialog. -->
-          <ErrorAlert
-            :error="actionError"
-            type="error"
-            closable
-            class="ma-2"
-            @close="actionError = null"
-          />
-
-          <!-- Said rather than left as an empty dialog: "we looked and there
-               is nothing" and "this has not run" look identical when blank.
-
-               The "show me the XAMPP folder" actions are not repeated here:
-               they sit in the overflow menu that opened this dialog, and a
-               control does not become a second control by being shown twice. -->
-          <div
-            v-if="!unmanagedCount && !importedInstalls.length"
-            class="pa-4 text-caption text-medium-emphasis"
-          >
-            {{ t('unmanaged.none') }}
-          </div>
-
-          <!-- Sites belonging to another tool. Same shape as the adoptable
-               section below it, because it answers the same question from
-               further away. -->
-          <div v-if="importedInstalls.length" class="adopt-section">
-            <!-- The destructive choice is a switch above the lists, off, and
-                 says what it does. A per-row "move" button would be a delete
-                 somebody reaches for while aiming at the row below.
-
-                 Once, not once per tool: it is a single setting, and a copy of
-                 it under every heading would read as a per-tool choice that it
-                 has never been. -->
-            <v-switch
-              v-model="importMove"
-              color="warning"
-              density="compact"
-              hide-details
-              :label="t('imports.move')"
-            />
-            <div class="text-caption text-medium-emphasis mb-3">
-              {{ importMove ? t('imports.moveOn') : t('imports.moveOff') }}
-            </div>
-
-            <div v-for="install in importedInstalls" :key="install.path" class="adopt-group">
-              <div class="section-head d-flex align-center ga-1">
-                <v-icon size="small">mdi-import</v-icon>
-                {{ t('imports.found', { tool: install.source, n: install.sites.length }) }}
-              </div>
-              <div class="text-caption text-medium-emphasis mb-2">
-                {{ t('imports.explain', { path: install.path }) }}
-              </div>
-
-              <v-table density="compact" hover fixed-header class="adopt-table">
-                <thead>
-                  <tr>
-                    <th>{{ t('imports.colSite') }}</th>
-                    <th>{{ t('imports.colDetected') }}</th>
-                    <th>{{ t('imports.colDomain') }}</th>
-                    <th>{{ t('imports.colSize') }}</th>
-                    <th class="text-end">{{ t('imports.colAction') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="site in install.sites" :key="site.path">
-                    <td class="adopt-name">{{ site.name }}</td>
-
-                    <td>
-                      <div class="cell-chips">
-                        <v-chip
-                          v-if="site.detected.framework"
-                          size="x-small"
-                          color="success"
-                          variant="tonal"
-                        >
-                          {{ site.detected.framework }}
-                        </v-chip>
-                        <v-chip v-else size="x-small" variant="tonal">
-                          {{ site.detected.runtime }}
-                        </v-chip>
-
-                        <!-- Only Sail says what it needs: its compose file names
-                             the services, mapped here onto this app's own
-                             catalogue. The other tools do not state it, and
-                             inventing it would be an import that describes
-                             something nobody wrote. -->
-                        <v-chip
-                          v-for="service in site.services || []"
-                          :key="service"
-                          size="x-small"
-                          color="info"
-                          variant="tonal"
-                          :title="t('imports.serviceHint')"
-                        >
-                          {{ service }}
-                        </v-chip>
-                      </div>
-                    </td>
-
-                    <td class="adopt-evidence">{{ site.domain || '—' }}</td>
-
-                    <td class="adopt-evidence">
-                      {{
-                        site.partial
-                          ? t('imports.sizeAtLeast', { size: bytes(site.bytes) })
-                          : bytes(site.bytes)
-                      }}
-                    </td>
-
-                    <td class="text-end">
-                      <span v-if="site.taken" class="text-caption text-medium-emphasis">
-                        {{ t('imports.taken') }}
-                      </span>
-                      <v-btn
-                        v-else
-                        size="x-small"
-                        variant="tonal"
-                        color="primary"
-                        prepend-icon="mdi-import"
-                        :loading="importing === site.path"
-                        :disabled="!!importing || !!adopting"
-                        @click="importSite(install, site)"
-                      >
-                        {{ t('imports.take') }}
-                      </v-btn>
-                    </td>
-                  </tr>
-                </tbody>
-              </v-table>
-            </div>
-          </div>
-
-          <v-divider v-if="importedInstalls.length && adoptable.length" />
-
-          <!-- No longer behind a header you have to ask for by name. There is
-               one list here and it is the reason the dialog is usually opened;
-               the card scrolls, so nothing below it is out of reach. -->
-          <div v-if="adoptable.length" class="adopt-section">
-            <div class="section-head d-flex align-center ga-1">
-              <v-icon size="small">mdi-folder-search-outline</v-icon>
-              {{ t('adopt.found', { n: adoptable.length }) }}
-              <v-spacer />
-
-              <!-- The park verb. Absent rather than disabled when every folder
-                   in the list is empty: a button that can never do anything is
-                   a question about why not. -->
-              <v-btn
-                v-if="adoptableWithFiles.length > 1"
-                size="x-small"
-                variant="tonal"
-                color="primary"
-                prepend-icon="mdi-folder-multiple-plus-outline"
-                :loading="adoptingAll"
-                :disabled="!!adopting || migrationBusy"
-                @click="adoptAll"
-              >
-                {{ t('adopt.all', { n: adoptableWithFiles.length }) }}
-              </v-btn>
-            </div>
-
-            <!-- The directory itself, named, the way the tool sections above
-                 name theirs. There is no fixed `projects/` to refer to: the
-                 tree is wherever the workspace gate was pointed, so the text
-                 that claimed one was describing a layout this app dropped.
-
-                 `projectsDir`, which is what Settings shows as the working
-                 directory and what the scan actually reads. `root` is the app's
-                 own state directory — `~/.stackvo` — and naming it here told
-                 the reader to go looking in the wrong place. -->
-            <div v-if="app.workspace?.projectsDir" class="text-caption text-medium-emphasis mb-2">
-              {{ t('adopt.where', { path: app.workspace.projectsDir }) }}
-            </div>
-
-            <!-- What the batch passed over, and only that. A folder that was
-                 already managed or holds nothing but dotfiles is an ordinary
-                 outcome, not a failure — but it is one the user did not ask
-                 for and cannot see anywhere else, so it is said once here
-                 rather than coloured red on the row. -->
-            <v-alert
-              v-if="adoptReport"
-              type="info"
-              variant="tonal"
-              density="compact"
-              class="mb-2"
-              closable
-              @click:close="adoptReport = null"
-            >
-              <div class="text-caption">
-                {{ t('adopt.batchDone', { n: adoptReport.adopted }) }}
-              </div>
-              <div
-                v-for="row in adoptReport.passed"
-                :key="row.name"
-                class="text-caption text-medium-emphasis"
-              >
-                {{ row.name }} — {{ passedReason(row) }}
-              </div>
-            </v-alert>
-
-            <v-table density="compact" hover fixed-header class="adopt-table">
-              <thead>
-                <tr>
-                  <th>{{ t('adopt.colFolder') }}</th>
-                  <th>{{ t('adopt.colDetected') }}</th>
-                  <th>{{ t('adopt.colEvidence') }}</th>
-                  <th class="text-end">{{ t('adopt.colAction') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="folder in adoptable" :key="folder.name">
-                  <td class="adopt-name">{{ folder.name }}</td>
-
-                  <td>
-                    <v-chip
-                      v-if="folder.detected.framework"
-                      size="x-small"
-                      color="success"
-                      variant="tonal"
-                    >
-                      {{ folder.detected.framework }}
-                    </v-chip>
-                    <v-chip v-else size="x-small" variant="tonal">
-                      {{ folder.detected.runtime }}
-                    </v-chip>
-                  </td>
-
-                  <!-- The files the guess came from. A document root inferred
-                       wrongly builds, starts and serves a 404 with no error
-                       anywhere. -->
-                  <td class="adopt-evidence">
-                    {{
-                      folder.detected.evidence.length
-                        ? t('adopt.from', { files: folder.detected.evidence.join(', ') })
-                        : t('adopt.noEvidence')
-                    }}
-                  </td>
-
-                  <td class="text-end text-no-wrap">
-                    <!-- Offered only when the folder has one. It is the better
-                         route when it exists: a compose file states the PHP
-                         version, the domain and the services, none of which any
-                         marker file does. -->
-                    <v-btn
-                      v-if="folder.composeFile"
-                      size="x-small"
-                      variant="tonal"
-                      color="primary"
-                      prepend-icon="mdi-file-import-outline"
-                      class="mr-1"
-                      :loading="migrationBusy && migrationFor === folder.name"
-                      :disabled="!!adopting || migrationBusy"
-                      @click="scanCompose(folder)"
-                    >
-                      {{ t('migrate.read') }}
-                    </v-btn>
-
-                    <v-btn
-                      size="x-small"
-                      variant="tonal"
-                      :loading="adopting === folder.name"
-                      :disabled="!!adopting || !folder.hasFiles || migrationBusy"
-                      @click="adopt(folder)"
-                    >
-                      {{ t('adopt.action') }}
-                    </v-btn>
-                  </td>
-                </tr>
-              </tbody>
-            </v-table>
-          </div>
-        </v-card-text>
-
-        <v-divider />
-
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="unmanagedOpen = false">{{ t('app.close') }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <!-- The compose review. A dialog rather than an inline expansion: it is a
-         decision about two files at once — a manifest and the shared .env —
-         and it deserves the whole of the reader's attention. -->
-    <v-dialog :model-value="!!migration" max-width="760" @update:model-value="closeMigration">
-      <v-card v-if="migration">
-        <v-card-title class="d-flex align-center ga-2">
-          <v-icon size="20">mdi-file-import-outline</v-icon>
-          {{ t('migrate.title', { name: migrationFor }) }}
-        </v-card-title>
-        <v-card-subtitle class="text-caption pb-2">
-          {{ migration.migration.source }}
-        </v-card-subtitle>
-
-        <v-divider />
-
-        <v-card-text>
-          <div class="section-head mb-2">{{ t('migrate.project') }}</div>
-          <v-table density="compact">
-            <tbody>
-              <tr v-for="(value, key) in migrationFields" :key="key">
-                <td class="text-medium-emphasis">{{ t(`migrate.field.${key}`) }}</td>
-                <td class="mono">{{ value }}</td>
-              </tr>
-            </tbody>
-          </v-table>
-
-          <!-- The half no marker file can state, and the reason this exists. -->
-          <template v-if="migration.env.changes.length">
-            <div class="section-head mt-5 mb-2">{{ t('migrate.services') }}</div>
-            <v-table density="compact">
-              <tbody>
-                <tr v-for="change in migration.env.changes" :key="change.key">
-                  <td>{{ change.subject }}</td>
-                  <td class="mono text-medium-emphasis">{{ change.from ?? '—' }}</td>
-                  <td class="mono">{{ change.to }}</td>
-                </tr>
-              </tbody>
-            </v-table>
-          </template>
-          <div
-            v-else-if="migration.migration.services.length"
-            class="text-caption text-medium-emphasis mt-4"
-          >
-            {{ t('migrate.servicesAlready') }}
-          </div>
-
-          <!-- Named, not dropped: silently ignoring the one service the project
-               actually needs looks finished and is not. -->
-          <v-alert
-            v-if="migration.migration.unmapped.length"
-            type="warning"
-            variant="tonal"
-            class="mt-4"
-          >
-            <div class="text-caption font-weight-medium mb-1">{{ t('migrate.unmapped') }}</div>
-            <div
-              v-for="entry in migration.migration.unmapped"
-              :key="entry"
-              class="text-caption mono"
-            >
-              {{ entry }}
-            </div>
-          </v-alert>
-
-          <v-alert v-if="migration.alreadyManaged" type="info" variant="tonal" class="mt-4">
-            <div class="text-caption">{{ t('migrate.alreadyManaged') }}</div>
-          </v-alert>
-
-          <v-expansion-panels variant="accordion" class="mt-4">
-            <v-expansion-panel :title="t('migrate.evidence')">
-              <v-expansion-panel-text>
-                <div
-                  v-for="line in migration.migration.evidence"
-                  :key="line"
-                  class="text-caption mono"
-                >
-                  {{ line }}
-                </div>
-              </v-expansion-panel-text>
-            </v-expansion-panel>
-            <v-expansion-panel :title="t('migrate.manifest')">
-              <v-expansion-panel-text>
-                <pre class="migrate-json">{{ JSON.stringify(migration.spec, null, 2) }}</pre>
-              </v-expansion-panel-text>
-            </v-expansion-panel>
-          </v-expansion-panels>
-        </v-card-text>
-
-        <v-divider />
-
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" :disabled="migrationBusy" @click="closeMigration">
-            {{ t('app.cancel') }}
-          </v-btn>
-          <v-btn color="primary" variant="flat" :loading="migrationBusy" @click="applyMigration">
-            {{ t('migrate.apply') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <!-- Unmanaged code, and the compose review it can open. Both read the
+         same `useAdoption` instance as the overflow menu above. -->
+    <UnmanagedDialog :adoption="adoption" />
+    <ComposeMigrationDialog :adoption="adoption" />
 
     <!-- One control, not a row of them. Four status buttons and a star beside
          the search box was a second toolbar competing with the page's own, and
@@ -1662,7 +698,7 @@ onUnmounted(() => teardown?.());
               type="button"
               class="domain-link"
               :disabled="!item.domainConfigured"
-              @click="api.openInBrowser(`https://${item.domain}`)"
+              @click="openSite(item)"
             >
               {{ item.domain }}
             </button>
@@ -1786,7 +822,7 @@ onUnmounted(() => teardown?.());
             :loading="ops.isBusy(item.name)"
             :disabled="!app.engineUp || !item.manifestValid"
             :aria-label="t('projectsView.aria.build', { name: item.name })"
-            @click="act(item, (n) => api.projectBuild(n))"
+            @click="build(item)"
           >
             <v-icon>mdi-hammer-wrench</v-icon>
             <v-tooltip activator="parent" location="top">{{
@@ -1801,7 +837,7 @@ onUnmounted(() => teardown?.());
             variant="tonal"
             :loading="ops.isBusy(item.name)"
             :aria-label="t('projectsView.aria.stop', { name: item.name })"
-            @click="act(item, api.projectStop)"
+            @click="stop(item)"
           >
             <v-icon>mdi-stop</v-icon>
             <v-tooltip activator="parent" location="top">{{
@@ -1817,7 +853,7 @@ onUnmounted(() => teardown?.());
             :loading="ops.isBusy(item.name)"
             :disabled="!app.engineUp"
             :aria-label="t('projectsView.aria.start', { name: item.name })"
-            @click="act(item, api.projectStart)"
+            @click="start(item)"
           >
             <v-icon>mdi-play</v-icon>
             <v-tooltip activator="parent" location="top">{{
@@ -1835,7 +871,7 @@ onUnmounted(() => teardown?.());
             variant="tonal"
             :loading="ops.isBusy(item.name)"
             :aria-label="t('projectsView.aria.restart', { name: item.name })"
-            @click="act(item, api.projectRestart)"
+            @click="restart(item)"
           >
             <v-icon>mdi-restart</v-icon>
             <v-tooltip activator="parent" location="top">{{
@@ -1869,7 +905,7 @@ onUnmounted(() => teardown?.());
             color="primary"
             variant="tonal"
             :aria-label="t('projectsView.aria.open', { name: item.name })"
-            @click="api.openInBrowser(`https://${item.domain}`)"
+            @click="openSite(item)"
           >
             <v-icon>mdi-open-in-new</v-icon>
             <v-tooltip activator="parent" location="top">{{ item.domain }}</v-tooltip>
@@ -1987,40 +1023,7 @@ onUnmounted(() => teardown?.());
       </v-data-table>
     </div>
 
-    <!-- Deleting source code needs an explicit opt-in, not a default. -->
-    <v-dialog
-      :model-value="!!deleteTarget"
-      max-width="480"
-      @update:model-value="deleteTarget = null"
-    >
-      <v-card v-if="deleteTarget">
-        <v-card-item>
-          <template #prepend><v-icon color="error">mdi-delete-alert-outline</v-icon></template>
-          <v-card-title class="text-body-1">
-            {{ t('newProject.deleteTitle', { name: deleteTarget.name }) }}
-          </v-card-title>
-        </v-card-item>
-        <v-card-text>
-          <p class="text-body-2 mb-1">{{ t('newProject.deleteBody') }}</p>
-          <!-- The rest of what goes, named. A dialog that says only "your
-               source files stay" reads as a promise that nothing else moves. -->
-          <p class="text-caption text-medium-emphasis mb-3">{{ t('newProject.deleteAlso') }}</p>
-          <v-checkbox
-            v-model="deleteFiles"
-            :label="t('newProject.deleteFiles')"
-            hide-details
-            color="error"
-          />
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="deleteTarget = null">{{ t('hosts.cancel') }}</v-btn>
-          <v-btn color="error" variant="flat" @click="confirmDelete">
-            {{ t('newProject.delete') }}
-          </v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
+    <ProjectDeleteDialog v-model="deleteTarget" @confirm="remove" />
 
     <HostsDialog
       v-if="hostsFixFor"
@@ -2056,57 +1059,10 @@ onUnmounted(() => teardown?.());
   padding-block: 2px;
 }
 
-/* A dialog's opening sentence is a sentence, not a label. Vuetify's subtitle
-   is `white-space: nowrap` with an ellipsis, which cuts explanations mid-clause
-   in a card 820px wide. */
-.dialog-lede {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  line-height: 1.4;
-}
-
-/* The two lists in the unmanaged dialog, each given the card's own padding so
-   the rows line up with the title above them. Nothing bounds their height any
-   more: the dialog is a fixed size and its body is what scrolls. */
-.adopt-section {
-  padding: 12px 16px;
-}
-
-/* One tool's sites under one heading. Spaced from the next tool rather than
-   ruled off it — a rule per tool in a list of five is a table. */
-.adopt-group + .adopt-group {
-  margin-top: 12px;
-}
-
 /* A heading, not a row of data: it carries the parent domain and a count, and
    should read as the label above the rows rather than as one of them. */
 .group-row td {
   background: rgba(var(--v-theme-on-surface), 0.04);
-}
-
-/* Names a block: the four in the migration review, and each tool's sites in the
-   unmanaged dialog. */
-.section-head {
-  font-size: 13px;
-  font-weight: 600;
-  opacity: 0.82;
-}
-
-/* A version, a domain or a container path — places where 8.0 and 8.O differ. */
-.mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-/* The proposed manifest, scrolling in its own box rather than stretching the
-   dialog to the height of whatever the compose file turned out to imply. */
-.migrate-json {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11.5px;
-  line-height: 1.5;
-  max-height: 260px;
-  overflow: auto;
-  margin: 0;
 }
 
 .domain-link {
@@ -2154,50 +1110,5 @@ onUnmounted(() => teardown?.());
 
 .table-wrap :deep(.v-data-table-header__content) {
   flex-wrap: nowrap;
-}
-
-/* Each list scrolls inside itself, under a header that stays put. The dialog is
-   a fixed size and holds two of these; without a bound of their own, a workspace
-   with twenty stray folders pushes the second list past the bottom of the card
-   and you scroll the card to find out there was a second one at all. */
-.adopt-table :deep(.v-table__wrapper) {
-  max-height: 260px;
-}
-
-.adopt-table :deep(th) {
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-/* Rows are read across, not down: a name, a guess, what the guess came from.
-   Compact density puts them at 32px, and this stops a long cell from making one
-   row twice the height of its neighbours. */
-.adopt-table :deep(td) {
-  white-space: nowrap;
-}
-
-/* The runtime, the framework and whatever services a compose file named — on
-   one line, in a cell that does not stretch to hold them. */
-.cell-chips {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.adopt-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-/* The evidence is the part that lets someone check the guess, so it truncates
-   rather than wrapping the row into two lines per folder. */
-.adopt-evidence {
-  font-size: 12px;
-  opacity: 0.7;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 280px;
 }
 </style>

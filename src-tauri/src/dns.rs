@@ -1618,6 +1618,86 @@ pub fn bind_tcp() -> Result<TcpListener> {
     })
 }
 
+/// A running responder, and what is needed to stop one.
+///
+/// Two workers, because a resolver picks its transport and this app does not
+/// get a say: UDP is what almost everything asks over, TCP is what a retry
+/// arrives on. `tcp` records whether the second one is up, since a port can be
+/// half-taken and a screen that reports the pair as one boolean would be
+/// averaging two different truths.
+pub struct Responder {
+    pub suffix: String,
+    pub tcp: bool,
+    stop: Arc<AtomicBool>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Responder {
+    /// Bind the sockets and serve `suffix` until [`Responder::stop`].
+    ///
+    /// The threads half of what the DNS pane's start does; whether one is
+    /// already running for this suffix is the caller's question, because the
+    /// slot it would be running in is the window's state.
+    pub fn start(suffix: &str) -> Result<Self> {
+        let socket = bind()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut workers = Vec::with_capacity(2);
+
+        workers.push({
+            let stop = Arc::clone(&stop);
+            let suffix = suffix.to_string();
+            std::thread::Builder::new()
+                .name("stackvo-dns".into())
+                .spawn(move || serve(socket, suffix, stop))
+                .map_err(|e| Error::io("starting the DNS responder", e))?
+        });
+
+        // TCP is best effort and deliberately not fatal. Losing it costs the
+        // occasional retried query; refusing to start over it would cost the
+        // feature, and the status says which of the two happened rather than
+        // reporting a half-bound responder as running.
+        let tcp = match bind_tcp() {
+            Ok(listener) => {
+                let stop = Arc::clone(&stop);
+                let suffix = suffix.to_string();
+                match std::thread::Builder::new()
+                    .name("stackvo-dns-tcp".into())
+                    .spawn(move || serve_tcp(listener, suffix, stop))
+                {
+                    Ok(worker) => {
+                        workers.push(worker);
+                        true
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "the DNS responder is UDP only");
+                        false
+                    }
+                }
+            }
+            Err(e) => {
+                tracing::warn!(error = %e.message, "the DNS responder is UDP only");
+                false
+            }
+        };
+
+        Ok(Responder {
+            suffix: suffix.to_string(),
+            tcp,
+            stop,
+            workers,
+        })
+    }
+
+    /// Stop both workers and wait for them, so no socket is left bound behind
+    /// a `None`.
+    pub fn stop(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,9 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createPinia } from 'pinia';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Configuration section's two extracted panes: the manifest editor and the
@@ -21,23 +18,9 @@ globalThis.visualViewport = undefined;
 const replies = {};
 const calls = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get:
-        (_t, name) =>
-        (...args) => {
-          calls.push([String(name), ...args]);
-          const reply = replies[name];
-          return typeof reply === 'function' ? reply(...args) : Promise.resolve(reply);
-        },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpcReplies(replies, { calls })
+);
 
 const { useDockerfilePreview } = await import('@/composables/useDockerfilePreview');
 const { i18n } = await import('@/i18n');
@@ -46,7 +29,6 @@ const DockerfilePane = (await import('@/components/project/DockerfilePane.vue'))
 const LocalOverridePane = (await import('@/components/project/LocalOverridePane.vue')).default;
 const HooksPane = (await import('@/components/project/HooksPane.vue')).default;
 
-const vuetify = createVuetify({ components, directives });
 const ref = (value) => ({ value });
 
 const DOCKERFILE = 'FROM php:8.3-fpm-alpine\nRUN docker-php-ext-install pdo_mysql\nCOPY . /app\n';
@@ -70,7 +52,7 @@ describe('the manifest editor', () => {
       },
       {
         attrs: { name: 'shop', ...props, ...listeners },
-        global: { plugins: [createPinia(), vuetify, i18n] },
+        global: globalOptions({ pinia: true }),
       }
     );
 
@@ -150,14 +132,14 @@ describe('the panes that fold shut', () => {
         components: { ManifestPane },
         template: '<v-app><ManifestPane name="shop" model-value="{}" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
     const dockerfile = mount(
       {
         components: { DockerfilePane },
         template: '<v-app><DockerfilePane name="shop" /></v-app>',
       },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
     await flushPromises();
 
@@ -173,7 +155,7 @@ describe('the panes that fold shut', () => {
         components: { ManifestPane },
         template: '<v-app><ManifestPane name="shop" model-value="{}" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
     await toggleOf(wrapper).trigger('click');
@@ -189,7 +171,7 @@ describe('the panes that fold shut', () => {
         components: { ManifestPane },
         template: '<v-app><ManifestPane name="shop" model-value="{}" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
     const controls = toggleOf(wrapper).attributes('aria-controls');
@@ -211,7 +193,7 @@ describe('the panes that fold shut', () => {
           '<v-app><ManifestPane name="shop" model-value="{}" :dirty="true" @save="onSave" /></v-app>',
         setup: () => ({ onSave }),
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
     const save = wrapper.findAll('button').find((b) => b.text() === i18n.global.t('detail.save'));
@@ -234,7 +216,7 @@ describe('the panes that fold shut', () => {
         components: { DockerfilePane },
         template: '<v-app><DockerfilePane name="shop" /></v-app>',
       },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
     await vi.waitFor(() =>
       expect(wrapper.text()).toContain(i18n.global.t('detail.generatedStale'))
@@ -254,7 +236,7 @@ describe('the Dockerfile preview', () => {
         components: { DockerfilePane },
         template: '<v-app><DockerfilePane name="shop" /></v-app>',
       },
-      { global: { plugins: [vuetify, i18n] } }
+      { global: globalOptions() }
     );
 
     await vi.waitFor(() => expect(wrapper.text()).toContain('php:8.3-fpm-alpine'));
@@ -335,7 +317,7 @@ describe('the machine-local override pane', () => {
         components: { LocalOverridePane },
         template: '<v-app><LocalOverridePane name="shop" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
   const state = (over = {}) => ({
@@ -420,7 +402,7 @@ describe('the hooks pane', () => {
         components: { HooksPane },
         template: '<v-app><HooksPane name="shop" /></v-app>',
       },
-      { global: { plugins: [createPinia(), vuetify, i18n] } }
+      { global: globalOptions({ pinia: true }) }
     );
 
   const plan = (steps, digest = 'abc123') => [

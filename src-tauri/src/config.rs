@@ -380,6 +380,171 @@ pub fn tld_suffix_of(raw: Option<&str>) -> String {
         .unwrap_or_else(|| DEFAULT_TLD_SUFFIX.to_string())
 }
 
+/// One stack service and the ports its image listens on inside the network.
+///
+/// Fixed by the image, never the host port an instance publishes — that one
+/// is a setting (`SERVICE_*_HOST_PORT`) and can be anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServicePorts {
+    /// The catalogue id.
+    pub id: &'static str,
+    /// Other catalogue ids that speak the same protocol on the same port —
+    /// MariaDB for MySQL, Valkey for Redis.
+    pub aliases: &'static [&'static str],
+    /// What a client connects to. `None` for a tool that is only a UI.
+    pub port: Option<u16>,
+    /// The web UI or admin port, where the service has one that is routed.
+    pub ui_port: Option<u16>,
+}
+
+/// Every service whose port this application needs without a fetched package
+/// catalogue: the connection strings handed to an agent, the database tools,
+/// the Traefik file-provider routes and the mail catcher's UI.
+///
+/// The one place each number is written. `tests/named_constants.rs` fails when
+/// one of them reappears as a numeric literal in another module.
+pub const SERVICE_PORTS: &[ServicePorts] = &[
+    ServicePorts {
+        id: "mysql",
+        aliases: &["mariadb"],
+        port: Some(3306),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "postgres",
+        aliases: &[],
+        port: Some(5432),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "mongo",
+        aliases: &[],
+        port: Some(27017),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "redis",
+        aliases: &["valkey"],
+        port: Some(6379),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "memcached",
+        aliases: &[],
+        port: Some(11211),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "rabbitmq",
+        aliases: &[],
+        port: Some(5672),
+        ui_port: Some(15672),
+    },
+    ServicePorts {
+        id: "kafka",
+        aliases: &[],
+        port: Some(9092),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "elasticsearch",
+        aliases: &[],
+        port: Some(9200),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "meilisearch",
+        aliases: &[],
+        port: Some(7700),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "typesense",
+        aliases: &[],
+        port: Some(8108),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "minio",
+        aliases: &[],
+        port: Some(9000),
+        ui_port: None,
+    },
+    // Mailpit took MailHog's ports deliberately, so it could be dropped in.
+    ServicePorts {
+        id: "mailpit",
+        aliases: &["mailhog"],
+        port: Some(1025),
+        ui_port: Some(8025),
+    },
+    ServicePorts {
+        id: "cassandra",
+        aliases: &[],
+        port: Some(9042),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "clickhouse",
+        aliases: &[],
+        port: Some(8123),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "solr",
+        aliases: &[],
+        port: Some(8983),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "mssql",
+        aliases: &[],
+        port: Some(1433),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "beanstalkd",
+        aliases: &[],
+        port: Some(11300),
+        ui_port: None,
+    },
+    ServicePorts {
+        id: "kibana",
+        aliases: &[],
+        port: None,
+        ui_port: Some(5601),
+    },
+    ServicePorts {
+        id: "grafana",
+        aliases: &[],
+        port: None,
+        ui_port: Some(3000),
+    },
+];
+
+/// The catalogue row for a service id or one of its aliases.
+pub fn service_ports(id: &str) -> Option<&'static ServicePorts> {
+    SERVICE_PORTS
+        .iter()
+        .find(|s| s.id == id || s.aliases.contains(&id))
+}
+
+/// Every `KEY=VALUE` line of a `.env`, in file order, key and value trimmed.
+///
+/// The one line grammar every `.env` reader here shares, per
+/// `contracts/env.schema.json` → `parsing.rules`: blank lines and `#` comments
+/// are skipped, a line without `=` is ignored, and the split is on the
+/// **first** `=`. Nothing else — no quote stripping, no case folding, no
+/// choice between repeated keys. Those differ between readers on purpose (the
+/// workspace's own `.env` against a Laravel project's, first assignment against
+/// last), so each reader states its own on top of this.
+pub fn assignments(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .map(|(k, v)| (k.trim(), v.trim()))
+}
+
 /// [`Env::docker_network`], for the same caller.
 pub fn docker_network_of(raw: Option<&str>) -> String {
     raw.map(str::trim)
@@ -489,15 +654,10 @@ impl Env {
     }
 
     pub fn parse(text: &str) -> Self {
+        // Last assignment wins: a later line overwrites an earlier one.
         let mut from_file: BTreeMap<String, String> = BTreeMap::new();
-        for raw in text.lines() {
-            let line = raw.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            if let Some((k, v)) = line.split_once('=') {
-                from_file.insert(k.trim().to_string(), v.trim().to_string());
-            }
+        for (k, v) in assignments(text) {
+            from_file.insert(k.to_string(), v.to_string());
         }
 
         // The embedded values go in first so the file can overwrite any of
@@ -758,6 +918,44 @@ impl Env {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The embedded defaults that name *another service's* container port are
+    /// that port. They stay string literals because the contract scrapers read
+    /// this table as text, so this is what keeps them from drifting off
+    /// [`SERVICE_PORTS`].
+    #[test]
+    fn embedded_connection_ports_are_the_catalogue_ports() {
+        let env = Env::parse("");
+        for (key, service) in [
+            ("SERVICE_PHPMYADMIN_PORT", "mysql"),
+            ("SERVICE_MONGO_EXPRESS_MONGODB_PORT", "mongo"),
+            ("SERVICE_PHPCACHEADMIN_REDIS_PORT", "redis"),
+            ("SERVICE_PHPCACHEADMIN_MEMCACHED_PORT", "memcached"),
+        ] {
+            let port = service_ports(service).and_then(|s| s.port).unwrap();
+            assert_eq!(env.get(key), Some(port.to_string().as_str()), "{key}");
+        }
+        let kafka = service_ports("kafka").and_then(|s| s.port).unwrap();
+        assert_eq!(
+            env.get("SERVICE_KAFBAT_BOOTSTRAP_SERVERS"),
+            Some(format!("stackvo-kafka:{kafka}").as_str())
+        );
+    }
+
+    #[test]
+    fn a_service_is_found_by_its_id_or_an_alias_and_listed_once() {
+        assert_eq!(service_ports("mariadb").map(|s| s.id), Some("mysql"));
+        assert_eq!(service_ports("mailhog").map(|s| s.id), Some("mailpit"));
+        assert_eq!(service_ports("not-a-service"), None);
+        let mut names: Vec<&str> = SERVICE_PORTS
+            .iter()
+            .flat_map(|s| std::iter::once(s.id).chain(s.aliases.iter().copied()))
+            .collect();
+        let all = names.len();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), all, "an id or alias is listed twice");
+    }
 
     /// Embedded default < `.env` < policy, and the third layer is the one this
     /// checks. Reversed, an administrator's setting would be silently undone by

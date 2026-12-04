@@ -550,7 +550,7 @@ pub async fn read(path: &Path) -> Result<Migration> {
         return Err(Error::not_found(format!("compose file {}", path.display())));
     }
 
-    let output = tokio::process::Command::new("docker")
+    let output = crate::engine::docker_command()
         .args(["compose", "-f"])
         .arg(path)
         .args(["config", "--format", "json"])
@@ -588,6 +588,358 @@ pub async fn read(path: &Path) -> Result<Migration> {
         &config,
         dockerfile.as_deref(),
     ))
+}
+
+/// Detection, then the compose file on top of it.
+///
+/// Order matters and is the whole point: detection reads the *code* and gets
+/// runtime, framework and document root; the compose file records what the
+/// person who wrote it *decided* — the PHP version, the domain, the extensions,
+/// and the services, none of which any marker file states. Where both have an
+/// answer the compose file wins, because a guess loses to a declaration.
+pub(crate) fn migrated_spec(
+    name: &str,
+    detected: &crate::detect::Detected,
+    m: &Migration,
+    env: &crate::config::Env,
+    suffix: &str,
+) -> serde_json::Value {
+    let mut spec = crate::detect::detected_spec(name, detected, env, suffix);
+
+    if let Some(domain) = &m.domain {
+        spec["domain"] = serde_json::json!(domain);
+    }
+
+    let runtime = m.runtime.as_deref().unwrap_or(detected.runtime);
+    if runtime == "node" {
+        spec["runtime"] = serde_json::json!("node");
+        // The three PHP-only keys have to go with it, or the spec describes two
+        // runtimes at once and the contract rejects it (W-02).
+        if let Some(object) = spec.as_object_mut() {
+            for key in ["server", "document_root", "php"] {
+                object.remove(key);
+            }
+        }
+
+        // Built rather than patched: `detected_spec` only emits a node block
+        // when *detection* said node, and the case that brings us here is
+        // precisely the one where it did not — a Laravel repository whose
+        // compose file runs the Vite container. Patching a block that is not
+        // there silently produced a node project with no node settings.
+        let node = spec
+            .get("node")
+            .and_then(|v| v.as_object())
+            .cloned()
+            .unwrap_or_default();
+        let field =
+            |key: &str, fallback: serde_json::Value| node.get(key).cloned().unwrap_or(fallback);
+
+        spec["node"] = serde_json::json!({
+            "version": m
+                .node_version
+                .clone()
+                .map(serde_json::Value::from)
+                .unwrap_or_else(|| field("version", serde_json::json!("22"))),
+            "install": field("install", serde_json::json!("npm install")),
+            "start": field("start", serde_json::json!("npm run dev")),
+            "port": m
+                .port
+                .map(serde_json::Value::from)
+                .unwrap_or_else(|| field("port", serde_json::json!(3000))),
+        });
+        return spec;
+    }
+
+    if let Some(server) = &m.server {
+        spec["server"] = serde_json::json!(server);
+    }
+    if let Some(root) = &m.document_root {
+        spec["document_root"] = serde_json::json!(root);
+    }
+    if let Some(php) = spec.get_mut("php").and_then(|v| v.as_object_mut()) {
+        if let Some(version) = &m.php_version {
+            php.insert("version".into(), serde_json::json!(version));
+        }
+        // `extensions` last: the contract's write rules put it at the end of
+        // the php block, and a form that reorders it produces valid JSON the
+        // differential check still fails on.
+        if !m.extensions.is_empty() {
+            php.insert("extensions".into(), serde_json::json!(m.extensions));
+        }
+    }
+
+    spec
+}
+
+#[cfg(test)]
+mod spec_tests {
+    use super::*;
+    use crate::config::Env;
+    use crate::detect::{self, default_domain, detected_spec};
+
+    fn detected(runtime: &'static str) -> detect::Detected {
+        detect::Detected {
+            framework: None,
+            runtime,
+            // What detection actually produces: nothing said which server.
+            server: None,
+            document_root: Some("public".into()),
+            php_version: Some("8.2".into()),
+            node_version: Some("20".into()),
+            runtime_floor: None,
+            lang_start: None,
+            node_port: Some(3000),
+            node_start: Some("npm run dev".into()),
+            confidence: detect::Confidence::Likely,
+            evidence: vec![],
+        }
+    }
+
+    fn migration() -> crate::migrate::Migration {
+        crate::migrate::Migration {
+            source: "/w/shop/docker-compose.yml".into(),
+            app_service: Some("app".into()),
+            runtime: Some("php".into()),
+            server: Some("apache".into()),
+            php_version: Some("8.3".into()),
+            document_root: Some("web".into()),
+            domain: Some("shop.test".into()),
+            extensions: vec!["pdo_mysql".into(), "gd".into()],
+            ..Default::default()
+        }
+    }
+
+    /// The settings an adopted folder is supposed to inherit.
+    ///
+    /// `Env::parse` lays `EMBEDDED` under whatever it is given, so this is the
+    /// shipped defaults with nothing overridden — which is what these tests
+    /// were implicitly asserting back when `detected_spec` held literals.
+    fn settings() -> Env {
+        Env::parse("")
+    }
+
+    /// What `certs::suffix` returns for a default workspace.
+    const SUFFIX: &str = crate::certs::FALLBACK_SUFFIX;
+
+    /// The whole point of the merge, and the thing that decides whether the
+    /// import is worth anything: where both have an answer, the compose file
+    /// wins. Detection *guesses* from the shape of the code; the compose file
+    /// records what its author decided.
+    #[test]
+    fn a_declaration_beats_a_guess() {
+        let spec = migrated_spec("shop", &detected("php"), &migration(), &settings(), SUFFIX);
+
+        assert_eq!(spec["domain"], "shop.test");
+        assert_eq!(spec["server"], "apache");
+        assert_eq!(spec["document_root"], "web");
+        assert_eq!(spec["php"]["version"], "8.3");
+        assert_eq!(
+            spec["php"]["extensions"],
+            serde_json::json!(["pdo_mysql", "gd"])
+        );
+    }
+
+    /// And the merged spec has to actually validate. A review of a spec that
+    /// adoption would then refuse is a review of nothing — which is why
+    /// migrate_scan runs this check before returning, and why it is worth an
+    /// assertion here rather than a discovery at apply time.
+    #[test]
+    fn the_merged_spec_satisfies_the_same_contract_a_created_project_does() {
+        let spec = migrated_spec("shop", &detected("php"), &migration(), &settings(), SUFFIX);
+        crate::manifest::parse_spec(&spec, "shop").expect("the merged spec must validate");
+    }
+
+    /// Detection saying "php" and the compose file saying "node" is a real
+    /// disagreement — a Laravel repo whose compose file runs only the Vite
+    /// container. The runtime blocks are mutually exclusive in the contract, so
+    /// switching has to take the PHP keys with it or the spec describes two
+    /// runtimes and is refused.
+    #[test]
+    fn switching_runtime_removes_the_other_runtime_s_keys() {
+        let node = crate::migrate::Migration {
+            runtime: Some("node".into()),
+            node_version: Some("22".into()),
+            port: Some(5173),
+            domain: Some("app.test".into()),
+            ..Default::default()
+        };
+
+        let spec = migrated_spec("app", &detected("php"), &node, &settings(), SUFFIX);
+
+        assert_eq!(spec["runtime"], "node");
+        assert!(spec.get("php").is_none(), "php block survived: {spec}");
+        assert!(spec.get("server").is_none());
+        assert!(spec.get("document_root").is_none());
+        assert_eq!(spec["node"]["version"], "22");
+        assert_eq!(spec["node"]["port"], 5173);
+
+        crate::manifest::parse_spec(&spec, "app").expect("the switched spec must validate");
+    }
+
+    /// The bug this signature change was made for.
+    ///
+    /// A person sets **Settings → Default PHP version** to 8.2 and **Default
+    /// server** to caddy. The new-project wizard reads both, through the
+    /// catalogue. Adoption read neither — it wrote `"8.4"` and `"nginx"` from
+    /// literals — so the same person, on the same machine, got two different
+    /// projects depending on which of the two routes they took, and nothing on
+    /// either screen said why.
+    ///
+    /// The settings here are deliberately *not* the shipped defaults: a test
+    /// that used them would pass against the old literals too.
+    #[test]
+    fn an_adopted_folder_inherits_the_settings_the_wizard_reads() {
+        let env = Env::parse(
+            "SUPPORTED_LANGUAGES_PHP_DEFAULT=8.2\n\
+             SUPPORTED_SERVERS_DEFAULT=caddy\n",
+        );
+        let spec = detected_spec("shop", &detected("php"), &env, SUFFIX);
+
+        assert_eq!(spec["php"]["version"], "8.2", "the PHP setting was ignored");
+        assert_eq!(spec["server"], "caddy", "the server setting was ignored");
+        crate::manifest::parse_spec(&spec, "shop").expect("the adopted spec must validate");
+    }
+
+    /// And the folder still outranks the setting, which is the order that makes
+    /// detection worth running at all: a repository that states its own PHP
+    /// version has made a decision, and a default is only an answer for a
+    /// folder that made none.
+    #[test]
+    fn what_the_folder_declares_still_beats_the_setting() {
+        let env = Env::parse("SUPPORTED_LANGUAGES_PHP_DEFAULT=8.2\n");
+        let mut found = detected("php");
+        found.php_version = Some("7.4".into());
+
+        let spec = detected_spec("shop", &found, &env, SUFFIX);
+        assert_eq!(spec["php"]["version"], "7.4");
+    }
+
+    /// Go reads the other way round from PHP, and deliberately: a `go`
+    /// directive is the *minimum* toolchain, and newer Go compiles older
+    /// modules, so the higher of the setting and the directive is always the
+    /// right answer. Goravel 1.18 writes `go 1.25.0`; a workspace still set to
+    /// 1.23 must not build it on 1.23, and a workspace on 1.27 must not be
+    /// dragged down to 1.25 by it.
+    #[test]
+    fn a_go_module_is_built_on_the_higher_of_the_setting_and_its_directive() {
+        let mut found = detected("go");
+        found.runtime_floor = Some("1.25".into());
+
+        let old = Env::parse("SUPPORTED_LANGUAGES_GO_DEFAULT=1.23\n");
+        let spec = detected_spec("api", &found, &old, SUFFIX);
+        assert_eq!(spec["go"]["version"], "1.25", "the directive is a floor");
+
+        let new = Env::parse("SUPPORTED_LANGUAGES_GO_DEFAULT=1.27\n");
+        let spec = detected_spec("api", &found, &new, SUFFIX);
+        assert_eq!(spec["go"]["version"], "1.27", "the floor is not a ceiling");
+
+        // A module that states nothing gets the setting, as before.
+        let spec = detected_spec("api", &detected("go"), &old, SUFFIX);
+        assert_eq!(spec["go"]["version"], "1.23");
+        crate::manifest::parse_spec(&spec, "api").expect("the adopted spec must validate");
+    }
+
+    /// The same rule where a framework, not a file, states the floor — and
+    /// where the folder's own declaration still outranks both.
+    #[test]
+    fn a_framework_floor_raises_the_node_setting_but_not_a_declared_version() {
+        let env = Env::parse("SUPPORTED_LANGUAGES_NODEJS_DEFAULT=22\n");
+
+        // AdonisJS documents Node 24; a workspace on 22 does not get to run it there.
+        let mut adonis = detected("node");
+        adonis.node_version = None;
+        adonis.runtime_floor = Some("24".into());
+        let spec = detected_spec("web", &adonis, &env, SUFFIX);
+        assert_eq!(spec["node"]["version"], "24");
+
+        // An `.nvmrc` is the author's decision and is kept, floor or no floor.
+        adonis.node_version = Some("22".into());
+        let spec = detected_spec("web", &adonis, &env, SUFFIX);
+        assert_eq!(spec["node"]["version"], "22");
+
+        // And a framework on a lang runtime brings its own start command,
+        // with the ecosystem's install and build untouched.
+        let mut masonite = detected("python");
+        masonite.runtime_floor = Some("3.10".into());
+        masonite.lang_start = Some("python craft serve -b 0.0.0.0 -p 8000".into());
+        let spec = detected_spec("site", &masonite, &settings(), SUFFIX);
+        assert_eq!(
+            spec["python"]["start"],
+            "python craft serve -b 0.0.0.0 -p 8000"
+        );
+        assert_eq!(
+            spec["python"]["install"],
+            "pip install --no-cache-dir -r requirements.txt"
+        );
+        crate::manifest::parse_spec(&spec, "site").expect("the adopted spec must validate");
+    }
+
+    /// The two routes to "a new project" have to produce the same hostname.
+    ///
+    /// They did not, and the gap was wider than the settings above: the wizard
+    /// builds `<name>.<DEFAULT_TLD_SUFFIX>` — `formToSpec` takes the suffix as
+    /// an argument and its comment explains that the literal `.loc` it replaced
+    /// "is not what the stack is configured with" — while adoption wrote
+    /// `<name>.loc`. On a default workspace that is `shop.stackvo.loc` against
+    /// `shop.loc`: two different names, and only the first one has a router, a
+    /// certificate and a hosts entry.
+    ///
+    /// The schema still described the old arrangement, which is how the note
+    /// outlived the code. Correcting the note without correcting this would
+    /// have left the adopted project unreachable and documented as intended.
+    #[test]
+    fn an_adopted_project_gets_the_same_hostname_the_wizard_would_give_it() {
+        let env = Env::parse("");
+        let spec = detected_spec("shop", &detected("php"), &env, "stackvo.loc");
+        assert_eq!(spec["domain"], "shop.stackvo.loc");
+
+        // And it follows the setting, exactly as the wizard does.
+        let moved = detected_spec("shop", &detected("php"), &env, "example.test");
+        assert_eq!(moved["domain"], "shop.example.test");
+    }
+
+    /// A folder that is already named like a site takes only the TLD.
+    ///
+    /// The park this was written against: fourteen checkouts named
+    /// `api.showtv`, `localnews.parser` and so on, beside eight the same
+    /// person had created by hand as `parser.ajans.loc`. "Adopt all" gave
+    /// every one of the fourteen `api.showtv.stackvo.loc` — a fourth label
+    /// under a wildcard that covers one, and nothing like its neighbours.
+    #[test]
+    fn a_dotted_folder_keeps_its_labels_and_takes_only_the_tld() {
+        assert_eq!(
+            default_domain("api.showtv", "stackvo.loc"),
+            "api.showtv.loc"
+        );
+        assert_eq!(
+            default_domain("localnews.parser", "example.test"),
+            "localnews.parser.test"
+        );
+        // A one-label suffix is its own TLD, so nothing changes.
+        assert_eq!(default_domain("api.showtv", "loc"), "api.showtv.loc");
+        // And a plain name still takes the whole suffix.
+        assert_eq!(default_domain("shop", "stackvo.loc"), "shop.stackvo.loc");
+
+        let env = Env::parse("");
+        let spec = detected_spec("api.showtv", &detected("php"), &env, "stackvo.loc");
+        assert_eq!(spec["domain"], "api.showtv.loc");
+        crate::manifest::parse_spec(&spec, "api.showtv").expect("the adopted spec must validate");
+    }
+
+    /// A compose file that states nothing extra must leave detection alone
+    /// rather than overwrite it with nulls.
+    #[test]
+    fn an_empty_migration_changes_nothing() {
+        let plain = detected_spec("shop", &detected("php"), &settings(), SUFFIX);
+        let merged = migrated_spec(
+            "shop",
+            &detected("php"),
+            &Default::default(),
+            &settings(),
+            SUFFIX,
+        );
+        assert_eq!(plain, merged);
+    }
 }
 
 #[cfg(test)]

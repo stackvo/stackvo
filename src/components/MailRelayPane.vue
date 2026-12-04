@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useMailRelay } from '@/composables/useMailRelay';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
 /**
@@ -21,50 +21,8 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
  */
 const { t } = useI18n();
 
-const relay = ref(null);
-const password = ref('');
-const recipients = ref('');
 const open = ref(false);
-const busy = ref(false);
-const error = ref(null);
-
-async function load() {
-  try {
-    relay.value = await api.mailRelayGet();
-    recipients.value = (relay.value.allowedRecipients ?? []).join(', ');
-  } catch (e) {
-    relay.value = null;
-  }
-}
-
-async function save() {
-  busy.value = true;
-  error.value = null;
-  try {
-    relay.value = await api.mailRelaySet(
-      {
-        enabled: relay.value.enabled,
-        host: relay.value.host,
-        port: Number(relay.value.port) || 0,
-        username: relay.value.username,
-        security: relay.value.security,
-        from: relay.value.from,
-        allowedRecipients: recipients.value
-          .split(',')
-          .map((a) => a.trim())
-          .filter(Boolean),
-      },
-      // Empty means "leave the stored one alone"; the remove button sends ''.
-      password.value ? password.value : null
-    );
-    password.value = '';
-    recipients.value = (relay.value.allowedRecipients ?? []).join(', ');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+const { relay, password, recipients, busy, error, load, save, forgetPassword } = useMailRelay();
 
 onMounted(load);
 </script>
@@ -188,10 +146,7 @@ onMounted(load);
           size="small"
           variant="text"
           :loading="busy"
-          @click="
-            password = '';
-            api.mailRelaySet(relay, '').then(load);
-          "
+          @click="forgetPassword"
         >
           {{ t('mail.relayForget') }}
         </v-btn>

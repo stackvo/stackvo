@@ -1738,7 +1738,7 @@ pub struct Target {
 /// project list rather than against a directory name, because those differ:
 /// a worktree's name comes from `stackvo.local.json`, not from its folder.
 pub async fn target(root: &Path, wanted: Option<&str>, cwd: &Path) -> Result<Target> {
-    let projects = crate::commands::list_projects(root).await?;
+    let projects = crate::inventory::list_projects(root).await?;
 
     let project = match wanted {
         Some(name) => projects
@@ -1911,7 +1911,7 @@ async fn run_in_container(
     // and `docker exec -t` without a terminal fails outright.
     let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
-    let status = tokio::process::Command::new("docker")
+    let status = crate::engine::docker_command()
         .args(exec_argv(&target, &argv, tty))
         // stdin, stdout and stderr are inherited, which is the whole design:
         // this process is a pipe with a name, not something that buffers a
@@ -1929,11 +1929,7 @@ async fn run_in_container(
     crate::audit::record(
         "cli_container_exec",
         format!("{}: {}", target.name, argv.join(" ")),
-        if status.success() {
-            crate::audit::Outcome::Ok
-        } else {
-            crate::audit::Outcome::Failed
-        },
+        crate::audit::Outcome::from(status.success()),
     );
 
     // `None` means a signal killed it — Ctrl-C on an interactive shell, which
@@ -2035,7 +2031,7 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
             }
 
             let argv = crate::quickcmd::exec_argv(&target.container, &command);
-            let status = tokio::process::Command::new("docker")
+            let status = crate::engine::docker_command()
                 .args(&argv)
                 .status()
                 .await
@@ -2049,11 +2045,7 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
             crate::audit::record(
                 "cli_quick_command",
                 format!("{}: {}", target.name, command.display),
-                if status.success() {
-                    crate::audit::Outcome::Ok
-                } else {
-                    crate::audit::Outcome::Failed
-                },
+                crate::audit::Outcome::from(status.success()),
             );
 
             Ok(Outcome::Exit(status.code().unwrap_or(0)))
@@ -2073,7 +2065,7 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
         Action::Status => {
             let preflight = crate::preflight::run().await;
             let engine = crate::engine::status().await;
-            let projects = crate::commands::list_projects(&root)
+            let projects = crate::inventory::list_projects(&root)
                 .await
                 .unwrap_or_default();
 
@@ -2095,7 +2087,7 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
             let name = &parsed.args[0];
             // The same gathering the desktop command does, so the terminal and
             // the pane cannot disagree about which lines a project is held to.
-            value(json!(crate::commands::verify_project(&root, name).await?))
+            value(json!(crate::verify::verify_project(&root, name).await?))
         }
 
         // The write half. Deliberately here rather than folded into `verify`
@@ -2127,11 +2119,11 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
             }))
         }
 
-        Action::Projects => value(json!(crate::commands::list_projects(&root).await?)),
+        Action::Projects => value(json!(crate::inventory::list_projects(&root).await?)),
 
         Action::Project => {
             let name = &parsed.args[0];
-            let projects = crate::commands::list_projects(&root).await?;
+            let projects = crate::inventory::list_projects(&root).await?;
             let project = projects
                 .into_iter()
                 .find(|p| &p.name == name)
@@ -2152,7 +2144,7 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
             }))
         }
 
-        Action::Services => value(json!(crate::commands::list_services(&root).await?)),
+        Action::Services => value(json!(crate::inventory::list_services(&root).await?)),
 
         Action::Logs => {
             use futures_util::StreamExt;
@@ -2218,35 +2210,19 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
         // ---- writes -------------------------------------------------------
         Action::Up => {
             let mode = parsed.value("mode").unwrap_or("minimal").to_string();
-            let mut args = crate::runner::compose_base_args(&root);
-            args.extend(crate::runner::profile_args(&mode, &[])?);
-            args.extend([
-                "up".into(),
-                "-d".into(),
-                "--build".into(),
-                "--pull=missing".into(),
-                "--remove-orphans".into(),
-            ]);
-
-            let outcome = operation(sink, "up", &mode, &args, &root).await;
+            // No profiles: `custom` mode is refused here until the CLI takes them.
+            // They are a choice made on the project page, not something the
+            // workspace says, so there is nothing to derive them from.
+            let operation_id = crate::events::next_operation_id("up");
+            let outcome = crate::ops::stack_up(sink, &root, &operation_id, &mode, &[]).await;
             audit("cli_stack_up", &mode, outcome.is_ok());
             outcome?;
             value(json!({ "mode": mode, "up": true }))
         }
 
         Action::Down => {
-            let mut args = crate::runner::compose_base_args(&root);
-            args.extend([
-                "--profile".into(),
-                "core".into(),
-                "--profile".into(),
-                "services".into(),
-                "--profile".into(),
-                "projects".into(),
-                "down".into(),
-            ]);
-
-            let outcome = operation(sink, "down", "stack", &args, &root).await;
+            let operation_id = crate::events::next_operation_id("down");
+            let outcome = crate::ops::stack_down(sink, &root, &operation_id).await;
             audit("cli_stack_down", "stack", outcome.is_ok());
             outcome?;
             value(json!({ "down": true }))
@@ -2260,21 +2236,12 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
                 _ => (crate::events::RESTART, "cli_project_restart"),
             };
 
-            // The same hooks the window runs, in the same order and on the same
-            // sink. Skipping them here would make `stackvo stop` and the stop
-            // button two different operations wearing one name.
-            if matches!(command.action, Action::Stop | Action::Restart) {
-                crate::hooks::run_for_project(sink, &root, &name, crate::hooks::Event::PreStop)
-                    .await;
-            }
-
+            // The same hooks and lifecycle the window and the MCP server run,
+            // from the same function. Skipping them here would make
+            // `stackvo stop` and the stop button two different operations
+            // wearing one name.
             let running_after = phase.running_after;
-            let outcome = crate::commands::lifecycle(sink, "project", &name, phase).await;
-
-            if outcome.is_ok() && matches!(command.action, Action::Start | Action::Restart) {
-                crate::hooks::run_for_project(sink, &root, &name, crate::hooks::Event::PostStart)
-                    .await;
-            }
+            let outcome = crate::ops::project_lifecycle(sink, &root, &name, phase).await;
 
             audit(action, &name, outcome.is_ok());
             outcome?;
@@ -2283,9 +2250,10 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
 
         Action::Generate => {
             let scope = parsed.value("scope").unwrap_or("all").to_string();
-            let report = crate::generator::write_generated(&root, &scope, |file| {
-                crate::progress::emit(sink, "generate:progress", json!({ "line": file }));
-            });
+            // The window's generate: its lock, its `generate:*` events (each
+            // progress event carries the `line` the narrator prints).
+            let operation_id = crate::events::next_operation_id("generate");
+            let report = crate::ops::generate_run(sink, &root, &operation_id, &scope).await;
             audit("cli_generate", &scope, report.is_ok());
             value(report?)
         }
@@ -2463,16 +2431,13 @@ pub async fn run(parsed: &Parsed, sink: &dyn ProgressSink, style: &Style) -> Res
 
             let outcome = crate::runner::run_operation(
                 sink,
-                crate::runner::Operation {
-                    operation_id: &operation_id,
-                    subject: &project,
-                    progress_event: "spx:progress",
-                    finished_event: "spx:done",
-                    program: "docker",
-                    args: &args,
-                    cwd: &root,
-                    env: &[],
-                },
+                crate::runner::Operation::docker(
+                    &operation_id,
+                    &project,
+                    ("spx:progress", "spx:done"),
+                    &args,
+                    &root,
+                ),
             )
             .await;
 
@@ -2580,7 +2545,7 @@ async fn local(command: &Command, parsed: &Parsed) -> Option<Result<Outcome>> {
                 // an invalid workspace — here half a workspace still has a
                 // project list worth offering, and no workspace yields none.
                 projects: match crate::workspace::resolve().root {
-                    Some(root) => crate::commands::list_projects(std::path::Path::new(&root))
+                    Some(root) => crate::inventory::list_projects(std::path::Path::new(&root))
                         .await
                         .unwrap_or_default()
                         .into_iter()
@@ -2692,46 +2657,13 @@ fn rules_dir(
     Ok(Some(dir))
 }
 
-/// One compose run, narrated. The operation id keeps log correlation working.
-async fn operation(
-    sink: &dyn ProgressSink,
-    prefix: &str,
-    subject: &str,
-    args: &[String],
-    cwd: &Path,
-) -> Result<()> {
-    let operation_id = crate::events::next_operation_id(prefix);
-    crate::runner::run_operation(
-        sink,
-        crate::runner::Operation {
-            operation_id: &operation_id,
-            subject,
-            progress_event: "cli:progress",
-            finished_event: "cli:done",
-            program: "docker",
-            args,
-            cwd,
-            env: &[],
-        },
-    )
-    .await
-}
-
 /// The same trail the window writes.
 ///
 /// Prefixed `cli_` rather than reusing the window's action names: the log
 /// answers "what happened to this machine", and "somebody ran this in a
 /// terminal" is part of the answer, not noise to be flattened away.
 fn audit(action: &'static str, subject: &str, ok: bool) {
-    crate::audit::record(
-        action,
-        subject,
-        if ok {
-            crate::audit::Outcome::Ok
-        } else {
-            crate::audit::Outcome::Failed
-        },
-    );
+    crate::audit::record(action, subject, crate::audit::Outcome::from(ok));
 }
 
 // --------------------------------------------------------------- printing

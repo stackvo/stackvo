@@ -23,8 +23,8 @@ Sol taraftaki yedi sayfa uygulamanın tamamıdır:
 
 ## Proje sayfası
 
-Bir projenin adına tıkladığınızda **proje sayfası** açılır: 45 panel, her biri
-tek bir konuya ait — Genel Bakış, Servisler, Günlükler, Terminal, Xdebug,
+Bir projenin adına tıkladığınızda **proje sayfası** açılır: her konu için bir
+panel — Genel Bakış, Servisler, Günlükler, Terminal, Xdebug,
 Profilleyici, Bu istek neden yavaştı, Snapshot’lar, Worktree'ler, Paylaş, Üretim imajı,
 Manifest…
 

@@ -1,7 +1,7 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useSidecars } from '@/composables/useSidecars';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -37,21 +37,7 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const sidecars = ref([]);
-const error = ref(null);
-const loading = ref(false);
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    sidecars.value = asList(await api.projectSidecars(props.name));
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
+const { sidecars, error, load } = useSidecars(toRef(props, 'name'));
 
 onMounted(load);
 watch(() => props.name, load);

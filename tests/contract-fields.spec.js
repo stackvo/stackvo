@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import {
   checkTypeFields,
@@ -9,6 +9,7 @@ import {
   rustType,
   wireName,
 } from '../tools/contract-fields.mjs';
+import { rustSources } from '../tools/rust-sources.mjs';
 
 /**
  * Suite H of the contract validator, shown something wrong.
@@ -519,10 +520,7 @@ pub fn catalog_get() -> Result<Catalog> { todo!() }`;
 });
 
 describe('the repository itself', () => {
-  const dir = join(ROOT, 'src-tauri', 'src');
-  const sources = readdirSync(dir)
-    .filter((f) => f.endsWith('.rs'))
-    .map((file) => ({ file, text: readFileSync(join(dir, file), 'utf8') }));
+  const sources = rustSources(join(ROOT, 'src-tauri', 'src'));
   const ipc = JSON.parse(readFileSync(join(ROOT, 'contracts', 'ipc.json'), 'utf8'));
   const result = checkTypeFields(ipc, sources);
 

@@ -1,7 +1,7 @@
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useRequirements } from '@/composables/useRequirements';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
@@ -26,117 +26,24 @@ const emit = defineEmits(['apply']);
 
 const { t } = useI18n();
 
-const state = ref({ declared: [], suggested: [], plan: null, preset: null });
-const picked = ref([]);
-const error = ref(null);
-const loading = ref(false);
-const busy = ref(false);
-const written = ref(false);
-
-const missing = computed(() => state.value.declared.filter((s) => s.known && !s.enabled));
-const unknown = computed(() => state.value.declared.filter((s) => !s.known));
-const empty = computed(
-  () => !state.value.declared.length && !state.value.suggested.length && !state.value.preset
-);
-
-/**
- * The preset this project ships, when applying it would still change something.
- *
- * Hidden once the stack already matches, which is the state a project sits in
- * after somebody applied it: a permanent banner saying "there is a preset"
- * would be a line nobody reads by the third visit, and the moment it matters
- * is the first open after a clone.
- */
-const presetPending = computed(() => {
-  const offer = state.value.preset;
-  return offer?.plan?.changes?.length ? offer : null;
-});
-
-/**
- * Applying it goes through `preset_apply`, the same command the Settings import
- * uses — re-planned inside `apply`, so a `.env` that moved between opening the
- * page and the click is not overwritten with a stale diff.
- */
-async function applyPreset() {
-  const offer = presetPending.value;
-  if (!offer) return;
-
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.presetApply(offer.path);
-    emit('apply', startable.value);
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-/** The profiles to start after applying: what was declared and exists. */
-const startable = computed(() => state.value.declared.filter((s) => s.known).map((s) => s.id));
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    // Rebuilt into the shape this pane guarantees rather than assigned
-    // wholesale. Every computed below reads `state.declared.length`, so a
-    // boundary that answers nothing — a command that resolves undefined —
-    // replaced the object with `undefined` and the pane threw while rendering,
-    // outside any caller's `await`. Same reasoning as `asList`, which exists
-    // because a field is read off whatever the boundary handed back.
-    const answer = await api.projectRequirements(props.name);
-    state.value = {
-      declared: asList(answer?.declared),
-      suggested: asList(answer?.suggested),
-      plan: answer?.plan ?? null,
-      preset: answer?.preset ?? null,
-    };
-    picked.value = state.value.suggested.map((s) => s.service);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-/** Write the picked suggestions into the manifest, alongside what is declared. */
-async function declare() {
-  busy.value = true;
-  error.value = null;
-  try {
-    const ids = [...state.value.declared.map((s) => s.id), ...picked.value];
-    await api.projectRequirementsDeclare(props.name, ids);
-    written.value = true;
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function apply() {
-  busy.value = true;
-  error.value = null;
-  try {
-    const services = startable.value;
-    await api.projectRequirementsApply(props.name);
-    // The .env is written; regenerating and starting is the caller's, because
-    // it is a long operation with its own progress console.
-    emit('apply', services);
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+// The .env is written once `apply` fires; regenerating and starting is the
+// page's, because it is a long operation with its own progress console.
+const {
+  state,
+  picked,
+  error,
+  loading,
+  busy,
+  written,
+  missing,
+  unknown,
+  empty,
+  presetPending,
+  load,
+  applyPreset,
+  declare,
+  apply,
+} = useRequirements(toRef(props, 'name'), { onApply: (services) => emit('apply', services) });
 
 watch(() => props.name, load, { immediate: true });
 

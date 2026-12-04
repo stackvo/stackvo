@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref } from 'vue';
 import { api } from '@/lib/ipc';
+import { usePolling } from '@/composables/usePolling';
 
 const HISTORY_LENGTH = 60;
 
@@ -27,7 +28,7 @@ export const useMetricsStore = defineStore('metrics', () => {
   /** The first sample has no previous one to diff against, so no rate yet. */
   const hasRate = ref(false);
 
-  let timer = null;
+  let poller = null;
 
   function push(series, value) {
     series.value.push(value);
@@ -68,16 +69,17 @@ export const useMetricsStore = defineStore('metrics', () => {
   /** Poll while the window is visible; stop when it is not. */
   function start(intervalMs = 2000) {
     stop();
-    refresh();
     refreshResources();
-    timer = setInterval(() => {
-      if (document.visibilityState === 'visible') refresh();
-    }, intervalMs);
+    // Started and stopped by its owner (the shell), not by a component scope.
+    poller = usePolling(refresh, intervalMs, { pauseHidden: true });
+    poller.start();
+    // Through the poller, so a slow first sample does not overlap the next.
+    poller.tick();
   }
 
   function stop() {
-    if (timer) clearInterval(timer);
-    timer = null;
+    poller?.stop();
+    poller = null;
   }
 
   return {

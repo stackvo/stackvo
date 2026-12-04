@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { createPinia, setActivePinia } from 'pinia';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The `Other…` row, mounted — the half of it a person actually touches.
@@ -45,11 +44,8 @@ const APPS = {
 let stored = {};
 const patches = [];
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: {
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({
     appsAvailable: () => Promise.resolve(APPS),
     prefsGet: () => Promise.resolve(stored),
     prefsSet: (patch) => {
@@ -60,20 +56,20 @@ vi.mock('@/lib/ipc', () => ({
     autostartIsEnabled: () => Promise.resolve(false),
     autostartEnable: () => Promise.resolve(true),
     autostartDisable: () => Promise.resolve(false),
-  },
-}));
+  })
+);
 
 const { i18n } = await import('@/i18n');
 const PreferencesPane = (await import('@/components/settings/PreferencesPane.vue')).default;
 const { usePreferences } = await import('@/composables/usePreferences');
 
-const vuetify = createVuetify({ components, directives });
-
 async function pane(prefs = {}) {
   stored = { schemaVersion: 4, ...prefs };
   patches.length = 0;
+  const pinia = createPinia();
+  setActivePinia(pinia);
   usePreferences().reset();
-  const wrapper = mount(PreferencesPane, { global: { plugins: [vuetify, i18n] } });
+  const wrapper = mount(PreferencesPane, { global: globalOptions({ pinia }) });
   // Two awaited hops: `load()` resolves, then the pickers re-render with it.
   await Promise.resolve();
   await Promise.resolve();

@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { onMounted, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useHooks } from '@/composables/useHooks';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -33,60 +33,19 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const plans = ref([]);
-const error = ref(null);
-const loading = ref(false);
-const saving = ref(false);
-
-/** Only events this project actually declares — an empty one is not a row. */
-const declared = computed(() => asList(plans.value).filter((plan) => plan.steps?.length));
-
-const anyHost = computed(() =>
-  declared.value.some((plan) => plan.steps.some((step) => step.kind === 'host'))
-);
-
-/** The digest is the same across every plan; the first one that has it will do. */
-const digest = computed(() => declared.value.find((plan) => plan.digest)?.digest ?? null);
-
-const awaitingConsent = computed(() =>
-  declared.value.some((plan) => plan.steps.some((step) => step.blocked === 'needs-consent'))
-);
-
-/** Policy blocks are not something the user can answer, so they are said once. */
-const policyBlock = computed(() => {
-  const blocked = declared.value
-    .flatMap((plan) => plan.steps)
-    .map((step) => step.blocked)
-    .find((reason) => reason === 'policy-off' || reason === 'policy-host');
-  return blocked ?? null;
-});
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    plans.value = asList(await api.projectHooksPlan(props.name));
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-async function decide(fn) {
-  saving.value = true;
-  error.value = null;
-  try {
-    plans.value = asList(await fn());
-  } catch (e) {
-    error.value = e;
-  } finally {
-    saving.value = false;
-  }
-}
-
-const approve = () => decide(() => api.projectHooksApprove(props.name, digest.value));
-const revoke = () => decide(() => api.projectHooksRevoke(props.name));
+const {
+  error,
+  loading,
+  saving,
+  declared,
+  anyHost,
+  digest,
+  awaitingConsent,
+  policyBlock,
+  load,
+  approve,
+  revoke,
+} = useHooks(toRef(props, 'name'));
 
 onMounted(load);
 watch(() => props.name, load);

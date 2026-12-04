@@ -1,8 +1,7 @@
 <script setup>
-import { computed, ref, toRef, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useXdebug } from '@/composables/useXdebug';
-import { api, asList } from '@/lib/ipc';
+import { useIdeDebug, useXdebug } from '@/composables/useXdebug';
 import { useCopyTick } from '@/composables/useCopyTick';
 import { useOperationsStore } from '@/stores/operations';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -52,37 +51,9 @@ const ops = useOperationsStore();
 const { status, busy, error, load, toggle } = useXdebug(toRef(props, 'name'));
 const { copied, copy } = useCopyTick();
 
-/**
- * The IDE half.
- *
- * The three values above are what an IDE needs and were already on this
- * screen — as strings to copy into a dialog by hand, which is exactly what
- * every competitor's documentation asks for and what all five of them then
- * name as the usual reason a breakpoint never hits. This writes them where it
- * safely can, and shows them where it cannot.
- */
-const ide = ref(null);
-const ideBusy = ref(null);
-const ideError = ref(null);
-
-/** The fact that is in no file: is the IDE actually listening? */
-const listening = computed(() => Boolean(ide.value?.listener?.process || ide.value?.listener?.pid));
-
-async function loadIde() {
-  ideError.value = null;
-  try {
-    ide.value = await api.ideDebugStatus(props.name);
-  } catch (e) {
-    // Not fatal to the pane: the switch above works without any of this, and
-    // a project whose directory has gone is a case the row cannot fix anyway.
-    ide.value = null;
-    ideError.value = e;
-  }
-}
-
-/** Rows first for the editor this project is actually opened in. */
-const ideTargets = computed(() =>
-  [...asList(ide.value?.targets)].sort((a, b) => Number(b.detected) - Number(a.detected))
+/** The IDE half: the same values, written where an IDE reads them. */
+const { ide, ideBusy, ideError, listening, ideTargets, loadIde, writeIde, removeIde } = useIdeDebug(
+  toRef(props, 'name')
 );
 
 function ideState(target) {
@@ -91,34 +62,6 @@ function ideState(target) {
   if (target.installed && target.current) return 'written';
   if (target.installed) return 'stale';
   return 'absent';
-}
-
-async function writeIde(target) {
-  ideBusy.value = target.id;
-  ideError.value = null;
-  try {
-    await api.ideDebugApply(props.name, target.id);
-  } catch (e) {
-    ideError.value = e;
-  } finally {
-    // Re-read either way: a failed write may still have changed the file, and
-    // a row describing the old state would be a claim nobody checked.
-    await loadIde();
-    ideBusy.value = null;
-  }
-}
-
-async function removeIde(target) {
-  ideBusy.value = target.id;
-  ideError.value = null;
-  try {
-    await api.ideDebugRemove(props.name, target.id);
-  } catch (e) {
-    ideError.value = e;
-  } finally {
-    await loadIde();
-    ideBusy.value = null;
-  }
 }
 
 watch(

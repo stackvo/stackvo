@@ -1,7 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
+import { useIdle } from '@/composables/useIdle';
 import { useSharedEnvEditor } from '@/composables/useEnvEditor';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -29,43 +29,15 @@ const { t } = useI18n();
 // view's own save button writes the whole diff — a pane that also emitted would
 // be a second path to one write.
 const { effective, edit } = useSharedEnvEditor();
-const rows = ref([]);
-const error = ref(null);
-const busy = ref(false);
+const { rows, error, busy, suspendable, load, suspend } = useIdle();
 
 const KEY = 'IDLE_SUSPEND_MINUTES';
-
-const suspendable = computed(() => rows.value.filter((row) => row.suspendable));
 
 /** Minutes, rounded down — "1847 seconds" is not a unit anybody thinks in. */
 function since(row) {
   if (row.seconds == null) return t('idle.never');
   const mins = Math.floor(row.seconds / 60);
   return mins < 1 ? t('idle.justNow') : t('idle.minutes', { minutes: mins });
-}
-
-async function load() {
-  error.value = null;
-  try {
-    rows.value = asList(await api.projectsIdle());
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-async function suspend() {
-  busy.value = true;
-  error.value = null;
-  try {
-    const stopped = asList(await api.projectsSuspendIdle());
-    // Named, not counted: this is a background-shaped action and its whole
-    // risk is being surprising.
-    rows.value = rows.value.filter((row) => !stopped.includes(row.project));
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
 }
 
 onMounted(load);

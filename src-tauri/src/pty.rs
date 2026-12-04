@@ -14,8 +14,7 @@ use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::Mutex;
-use tauri::AppHandle;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -114,7 +113,7 @@ fn validate(target: &PtyTarget) -> Result<()> {
 
 /// Open a PTY and stream its output as `terminal:output` events.
 pub fn open(
-    app: &AppHandle,
+    sink: Arc<dyn crate::progress::ProgressSink>,
     registry: &Registry,
     target: PtyTarget,
     cols: u16,
@@ -156,7 +155,7 @@ pub fn open(
 
     // The PTY reader blocks, so it gets a thread rather than a tokio task.
     {
-        let app = app.clone();
+        let sink = Arc::clone(&sink);
         let session_id = session_id.clone();
         std::thread::spawn(move || {
             let mut buffer = [0u8; 8192];
@@ -167,16 +166,16 @@ pub fn open(
                         // Lossy: a read can split a multi-byte character, and
                         // xterm.js reassembles the pieces on its side.
                         let chunk = String::from_utf8_lossy(&buffer[..n]).to_string();
-                        events::emit(
-                            &app,
+                        crate::progress::emit(
+                            sink.as_ref(),
                             "terminal:output",
                             serde_json::json!({ "sessionId": session_id, "data": chunk }),
                         );
                     }
                 }
             }
-            events::emit(
-                &app,
+            crate::progress::emit(
+                sink.as_ref(),
                 "terminal:closed",
                 serde_json::json!({ "sessionId": session_id, "exitCode": 0 }),
             );
@@ -196,8 +195,8 @@ pub fn open(
             },
         );
 
-    events::emit(
-        app,
+    crate::progress::emit(
+        sink.as_ref(),
         "terminal:ready",
         serde_json::json!({ "sessionId": session_id }),
     );

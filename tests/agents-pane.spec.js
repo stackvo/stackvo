@@ -1,10 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { i18n } from '@/i18n';
 import AgentsPane from '@/components/settings/AgentsPane.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The pane that edits another application's configuration file.
@@ -28,11 +25,9 @@ const api = vi.hoisted(() => ({
   projectsList: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 
-const vuetify = createVuetify({ components, directives });
-
-const mountPane = () => mount(AgentsPane, { global: { plugins: [vuetify, i18n] } });
+const mountPane = () => mount(AgentsPane, { global: globalOptions({ pinia: true }) });
 
 /**
  * A select by its label rather than by its position.

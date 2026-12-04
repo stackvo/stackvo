@@ -49,23 +49,7 @@ const vuetify = createVuetify({ components, directives });
 /** Whatever a test wants the boundary to answer, keyed by camelCase command. */
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  // The real one, not a stub: it is the guard the stores and views rely on, and
-  // a mock that returned the value unchanged would quietly disable the very
-  // defence these tests exist to prove.
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get: (_t, name) => () => {
-        const reply = replies[name];
-        return typeof reply === 'function' ? reply() : Promise.resolve(reply);
-      },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpcReplies(replies));
 
 // Event subscriptions are the other ambient dependency every page has. They
 // resolve to a teardown function, which is what `onUnmounted` calls.
@@ -448,8 +432,11 @@ describe('the project page', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       await wrapper.vm.$nextTick();
 
-      expect(wrapper.text(), `the ${key} section rendered nothing of its own`).toContain(
-        OWN_TEXT[key]()
+      // Each section's panes are one chunk, fetched the first time it opens.
+      await vi.waitFor(() =>
+        expect(wrapper.text(), `the ${key} section rendered nothing of its own`).toContain(
+          OWN_TEXT[key]()
+        )
       );
     }
 

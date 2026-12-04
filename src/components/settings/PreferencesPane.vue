@@ -1,7 +1,6 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { usePreferences, appChoice } from '@/composables/usePreferences';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 
@@ -15,7 +14,7 @@ import SettingsGroup from '@/components/SettingsGroup.vue';
  */
 const { t } = useI18n();
 
-const { prefs, autostart, load, set: setPref, toggleAutostart } = usePreferences();
+const { prefs, autostart, reload, set: setPref, toggleAutostart, availableApps } = usePreferences();
 
 /** The installed applications the pickers offer. */
 const apps = ref({ terminals: [], editors: [], browsers: [] });
@@ -44,12 +43,10 @@ const appItemProps = (a) => ({
 });
 
 onMounted(async () => {
-  await load();
-  // Every key the pickers read has to be present in the fallback too — a
-  // missing `browsers` leaves that select bound to undefined instead of empty.
-  apps.value = await api
-    .appsAvailable()
-    .catch(() => ({ terminals: [], editors: [], browsers: [] }));
+  // A re-read rather than the boot's copy: the close dialog's "remember this"
+  // is written by Rust, and this is the pane that shows it.
+  await reload();
+  apps.value = await availableApps();
 });
 </script>
 

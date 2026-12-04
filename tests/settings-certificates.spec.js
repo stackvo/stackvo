@@ -1,8 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
+import { globalOptions } from './support/mount.js';
 
 /**
  * The Certificates pane, mounted for real.
@@ -33,26 +31,11 @@ globalThis.visualViewport = undefined;
 /** What `api.certStatus()` answers, in the shape `certs.rs` sends. */
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get: (_t, name) => () => {
-        const reply = replies[name];
-        return typeof reply === 'function' ? reply() : Promise.resolve(reply);
-      },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpcReplies(replies));
 
 const { i18n } = await import('@/i18n');
 const CertificatesPane = (await import('@/components/settings/CertificatesPane.vue')).default;
 const { useCertificates } = await import('@/composables/useCertificates');
-
-const vuetify = createVuetify({ components, directives });
 
 /** A healthy certificate, with everything the pane can render present. */
 function status(extra = {}) {
@@ -80,7 +63,7 @@ async function render() {
 
   const wrapper = mount(CertificatesPane, {
     attachTo: host,
-    global: { plugins: [vuetify, i18n] },
+    global: globalOptions(),
   });
 
   await new Promise((resolve) => setTimeout(resolve, 0));

@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api, asList } from '@/lib/ipc';
 import { bytes } from '@/lib/format';
+import { usePerf } from '@/composables/usePerf';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -50,59 +50,31 @@ const emit = defineEmits(['apply']);
 
 const { t } = useI18n();
 
-const layers = ref([]);
-const error = ref(null);
-const busy = ref('');
-const note = ref('');
+const {
+  layers,
+  error,
+  busy,
+  exported,
+  applies,
+  anyEnabled,
+  load,
+  toggle: setLayer,
+  exportToHost,
+  forget,
+} = usePerf(toRef(props, 'name'), toRef(props, 'runtime'));
 
-/** Only the runtimes whose projects have a directory worth moving. */
-const applies = computed(() => ['php', 'node'].includes(props.runtime));
-const anyEnabled = computed(() => layers.value.some((l) => l.enabled));
+const note = computed(() =>
+  exported.value
+    ? t('perf.exported', { path: exported.value.path, size: bytes(exported.value.bytes) })
+    : ''
+);
 
-async function load() {
-  if (!applies.value) return;
-  error.value = null;
-  try {
-    layers.value = asList(await api.perfStatus(props.name));
-  } catch (e) {
-    error.value = e;
-  }
+async function toggle(layer) {
+  // The container is still reading the old arrangement until it is recreated,
+  // and that is the same "applied to disk, not to the container" state the
+  // Xdebug pane names.
+  if (await setLayer(layer)) emit('apply');
 }
-
-async function run(key, fn) {
-  busy.value = key;
-  error.value = null;
-  note.value = '';
-  try {
-    return await fn();
-  } catch (e) {
-    error.value = e;
-    return null;
-  } finally {
-    busy.value = '';
-  }
-}
-
-const toggle = (layer) =>
-  run(`set:${layer.path}`, async () => {
-    layers.value = asList(await api.perfSet(props.name, layer.path, !layer.enabled));
-    // The container is still reading the old arrangement until it is recreated,
-    // and that is the same "applied to disk, not to the container" state the
-    // Xdebug pane names.
-    emit('apply');
-  });
-
-const exportToHost = (layer) =>
-  run(`export:${layer.path}`, async () => {
-    const result = await api.perfExport(props.name, layer.path);
-    note.value = t('perf.exported', { path: layer.path, size: bytes(result?.bytes ?? 0) });
-    await load();
-  });
-
-const forget = (layer) =>
-  run(`forget:${layer.path}`, async () => {
-    layers.value = asList(await api.perfForget(props.name, layer.path));
-  });
 
 watch(() => [props.name, props.runtime], load, { immediate: true });
 </script>

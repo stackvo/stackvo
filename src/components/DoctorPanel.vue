@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useDoctor } from '@/composables/useDoctor';
 import { useAppStore } from '@/stores/app';
 import { bytes } from '@/lib/format';
 import ErrorAlert from '@/components/ErrorAlert.vue';
@@ -28,11 +28,11 @@ import SettingsGroup from '@/components/SettingsGroup.vue';
 const { t } = useI18n();
 const app = useAppStore();
 
-const report = ref(null);
-const error = ref(null);
-const loading = ref(false);
-/** Which repair is running — keys the one spinner that should spin. */
-const busy = ref(null);
+/** The report and its repairs — see the composable. */
+const doctor = useDoctor();
+const { report, error, loading, busy, owners, pruneResult, load, fixRequirement, dropExtension } =
+  doctor;
+const { startCore, regenerate } = doctor;
 
 const hostsOpen = ref(false);
 const pruneOpen = ref(false);
@@ -49,8 +49,6 @@ const pruneVolumes = ref(false);
  * and every project's next build runs in full.
  */
 const pruneBuildCache = ref(false);
-/** The last prune's outcome, shown until the next action. */
-const pruneResult = ref(null);
 
 const STATE = {
   ok: { icon: 'mdi-check-circle', color: 'success' },
@@ -58,15 +56,6 @@ const STATE = {
   fail: { icon: 'mdi-close-circle', color: 'error' },
   unknown: { icon: 'mdi-help-circle-outline', color: 'grey' },
 };
-
-/**
- * Per-member disk attribution, loaded with the report.
- *
- * Separate call and separate state: the sizes come from `list_containers`
- * with size=true, which the engine computes on demand and can take seconds
- * on a large stack — the rest of the report should not wait for it.
- */
-const owners = ref(null);
 
 const requirements = computed(() => report.value?.preflight?.requirements ?? []);
 const ports = computed(() => report.value?.ports ?? []);
@@ -112,76 +101,6 @@ const extensionsDefaultRows = computed(() => {
   return [...byName.values()];
 });
 
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    report.value = await api.doctor();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-  // After the report, not alongside it — and silently: with the engine down
-  // the report already says so, and this list is simply absent.
-  try {
-    owners.value = report.value?.space ? await api.dockerDiskUsage() : null;
-  } catch {
-    owners.value = null;
-  }
-}
-
-/** Route a requirement's repair through the store — it already knows that
- *  `workspace` means the folder picker and `engine` means start-and-poll. */
-async function fixRequirement(id) {
-  busy.value = id;
-  try {
-    await app.fixRequirement(id);
-    await load();
-  } finally {
-    busy.value = null;
-  }
-}
-
-/**
- * Take one unbuildable extension out of one selection.
- *
- * No confirmation dialog, deliberately: the extension is already being dropped
- * from the build, so this removes nothing the container ever had — it makes the
- * manifest agree with reality. The row itself names exactly what goes.
- */
-async function dropExtension(row) {
-  busy.value = `ext-${row.subject}-${row.extension}`;
-  error.value = null;
-  try {
-    report.value = await api.doctorDropExtension(row.subject, row.extension);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
-/**
- * Bring the core containers up — the same `minimal` mode the first-run setup
- * uses, which is the `core` profile and nothing else.
- *
- * Not `all`: the finding is "the proxy is not running", and answering it by
- * starting every enabled service would be a repair larger than the problem.
- */
-async function startCore() {
-  busy.value = 'core';
-  error.value = null;
-  try {
-    await api.composeUp('minimal');
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
 /**
  * What one core-container row should say.
  *
@@ -196,35 +115,15 @@ function coreLabel(c) {
   return c.exists ? t('doctor.coreStopped') : t('doctor.coreMissing');
 }
 
-async function regenerate() {
-  busy.value = 'generated';
-  error.value = null;
-  try {
-    await api.generateRun('all');
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
-}
-
 async function prune() {
-  busy.value = 'prune';
-  error.value = null;
-  try {
-    pruneResult.value = await api.dockerPrune(
-      pruneImages.value,
-      pruneVolumes.value,
-      pruneBuildCache.value ? 'all' : 'keep'
-    );
-    pruneOpen.value = false;
-    await load();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
+  await doctor.prune(
+    {
+      images: pruneImages.value,
+      volumes: pruneVolumes.value,
+      buildCache: pruneBuildCache.value,
+    },
+    () => (pruneOpen.value = false)
+  );
 }
 
 /** What one port row should say, in the user's language. */
@@ -674,9 +573,5 @@ onMounted(load);
 
 .detail {
   word-break: break-all;
-}
-
-.min-w-0 {
-  min-width: 0;
 }
 </style>

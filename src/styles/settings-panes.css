@@ -11,7 +11,8 @@
  * stayed green, because nothing looked at CSS.
  *
  * Nested under `.settings-scroll`, the panes' common ancestor, rather than made
- * global: `.break` and `.mono` are names any page might reuse.
+ * global: `.break` is a name any page might reuse. (`.mono` is global now, in
+ * `global.css`, with the same definition.)
  */
 
 /* One layer, not two.
@@ -57,10 +58,6 @@
 }
 
 /* A key or a version, where the difference between 8.0 and 8.O matters. */
-.settings-scroll .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
 /* Small caption above a control group. Vuetify's own labels sit inside the
    field; these name a cluster of controls that has no single field to sit in. */
 .settings-scroll .field-label {

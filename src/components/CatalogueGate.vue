@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { open } from '@tauri-apps/plugin-dialog';
-import { api } from '@/lib/ipc';
+import { useCatalogueSource } from '@/composables/useCatalogueSource';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
 /**
@@ -54,10 +54,9 @@ const emit = defineEmits(['done', 'skip']);
  */
 const OFFICIAL = 'https://github.com/stackvo/stackvo-service-packages';
 
-const status = ref(null);
-const policy = ref(null);
-const busy = ref(null);
-const error = ref(null);
+/** Where the catalogue comes from — the same composable the Settings pane reads. */
+const source = useCatalogueSource();
+const { status, policy, busy, error } = source;
 const address = ref(OFFICIAL);
 
 const managed = computed(() => policy.value?.market ?? null);
@@ -83,26 +82,12 @@ const decided = computed(() => !!bundle.value || !!mirror.value);
 const blockedBySignature = computed(() => status.value?.signatureRequired === true);
 
 onMounted(async () => {
-  try {
-    status.value = await api.marketStatus();
-    policy.value = await api.policyStatus();
-    if (status.value?.fetched) emit('done');
-  } catch (e) {
-    error.value = e;
-  }
+  if ((await source.load()) && status.value?.fetched) emit('done');
 });
 
 async function fetchFrom(location) {
-  busy.value = location;
-  error.value = null;
-  try {
-    status.value = await api.marketRefresh(location);
-    if (status.value?.fetched) emit('done');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = null;
-  }
+  await source.use(location);
+  if (status.value?.fetched) emit('done');
 }
 
 const fromNetwork = () => fetchFrom(mirror.value ?? address.value);

@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useAudit } from '@/composables/useAudit';
+import { date } from '@/lib/format';
 import SettingsGroup from '@/components/SettingsGroup.vue';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
@@ -28,45 +29,7 @@ import ErrorAlert from '@/components/ErrorAlert.vue';
  */
 const { t } = useI18n();
 
-const trail = ref(null);
-const error = ref(null);
-const loading = ref(true);
-/** The `at` of the line being put back — one at a time, and the row says so. */
-const undoing = ref(null);
-
-async function load() {
-  loading.value = true;
-  error.value = null;
-  try {
-    trail.value = await api.auditTrail();
-  } catch (e) {
-    error.value = e;
-  } finally {
-    loading.value = false;
-  }
-}
-
-/**
- * Put one act back, then re-read.
- *
- * Re-read whichever way it went, and *before* the error is shown — the same
- * order AgentsPane settled on for the same reason: a partly-completed undo
- * changed the machine, so a screen still showing the old state would be a claim
- * nobody checked. `load()` clears the error on its way in, so it is set after.
- */
-async function undo(entry) {
-  undoing.value = entry.at;
-  error.value = null;
-  try {
-    await api.auditUndo(entry.at);
-    await load();
-  } catch (e) {
-    await load();
-    error.value = e;
-  } finally {
-    undoing.value = null;
-  }
-}
+const { trail, entries, truncated, error, loading, undoing, load, undo } = useAudit();
 
 /** The plan, as the calls it will make. */
 function steps(entry) {
@@ -76,12 +39,6 @@ function steps(entry) {
 const undoable = (entry) => entry.undo?.kind === 'steps' && !entry.undone;
 
 onMounted(load);
-
-const entries = computed(() => trail.value?.entries ?? []);
-
-// `total` is every line in the file; `entries` is the capped tail. A screen
-// showing fifty of nine thousand has to say so or it reads as the history.
-const truncated = computed(() => (trail.value?.total ?? 0) > entries.value.length);
 
 const ICONS = {
   ok: 'mdi-check-circle-outline',
@@ -93,16 +50,13 @@ const COLOURS = { ok: 'success', refused: 'warning', failed: 'error' };
 /**
  * The timestamp is RFC 3339 UTC; show it where the reader is.
  *
- * `toLocaleString`, which is what every other pane in this app uses, rather
- * than a named `$d` format — there is no such format registered and asking for
- * one is a runtime miss that renders as the key. A line the parser cannot read
- * is shown as written rather than as `Invalid Date`: this is a record, and the
+ * `format.date`, which is what every other pane in this app uses, rather than
+ * a named `$d` format — there is no such format registered and asking for one
+ * is a runtime miss that renders as the key. A line the parser cannot read is
+ * shown as written rather than as `Invalid Date`: this is a record, and the
  * raw value is the evidence.
  */
-function when(at) {
-  const parsed = new Date(at);
-  return Number.isNaN(parsed.getTime()) ? at : parsed.toLocaleString();
-}
+const when = (at) => date(at);
 </script>
 
 <template>

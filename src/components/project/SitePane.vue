@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useSite } from '@/composables/useSite';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -30,116 +30,23 @@ const emit = defineEmits(['apply']);
 
 const { t } = useI18n();
 
-const settings = ref(null);
-const rows = ref([]);
-const error = ref(null);
-const busy = ref(false);
-
-/**
- * Host directories beside the project.
- *
- * `stored` is what the backend last answered, with whether each row is
- * approved on this machine; `mounts` is the editor. They are kept apart so a
- * row being typed does not lose its status chip, and so the chip always
- * describes what is on disk rather than what is in the text field.
- */
-const stored = ref([]);
-const mounts = ref([]);
-const mountsBusy = ref(false);
-const mountsError = ref(null);
-
-function toMountRows(list) {
-  return (list || []).map((m) => ({
-    source: m.source,
-    target: m.target,
-    readOnly: m.readOnly,
-  }));
-}
-
-/** The stored row an edited row still matches, for its status chip. */
-function storedFor(row) {
-  return stored.value.find(
-    (s) => s.source === row.source && s.target === row.target && s.readOnly === row.readOnly
-  );
-}
-
-const pendingMounts = computed(() => stored.value.some((s) => !s.approved && !s.error));
-
-/** Node projects have a compose service too, so the variables apply there. */
-const applies = computed(() => !!props.runtime);
-
-/** The editor is a list so a half-typed key does not vanish on re-render. */
-function toRows(env) {
-  return Object.entries(env || {}).map(([key, value]) => ({ key, value }));
-}
-
-async function load() {
-  if (!applies.value) return;
-  error.value = null;
-  try {
-    settings.value = await api.siteSettings(props.name);
-    rows.value = toRows(settings.value.env);
-    stored.value = await api.siteMounts(props.name);
-    mounts.value = toMountRows(stored.value);
-  } catch (e) {
-    error.value = e;
-  }
-}
-
-/**
- * Saving is approving: every row sent is mounted on this machine from now on.
- * The backend refuses the whole list when one row does not resolve, so the
- * rows are only replaced from its answer, never from what was typed.
- */
-async function saveMounts() {
-  mountsBusy.value = true;
-  mountsError.value = null;
-  try {
-    const list = mounts.value
-      .map((m) => ({ source: m.source.trim(), target: m.target.trim(), readOnly: m.readOnly }))
-      .filter((m) => m.source && m.target);
-    stored.value = await api.siteMountsSave(props.name, list);
-    mounts.value = toMountRows(stored.value);
-    // A compose overlay: the running container keeps its old mounts until it
-    // is recreated.
-    emit('apply');
-  } catch (e) {
-    mountsError.value = e;
-  } finally {
-    mountsBusy.value = false;
-  }
-}
-
-/**
- * Blank rows are dropped rather than sent: an empty key is what a row that is
- * being typed looks like, and the backend refusing it would turn every save
- * during editing into an error.
- */
-async function save(patch = {}) {
-  busy.value = true;
-  error.value = null;
-  try {
-    const env = {};
-    for (const row of rows.value) {
-      const key = row.key.trim();
-      if (key) env[key] = row.value;
-    }
-    settings.value = await api.siteSave(
-      props.name,
-      env,
-      patch.directoryListing ?? settings.value.directoryListing,
-      patch.sshAgent ?? settings.value.sshAgent
-    );
-    rows.value = toRows(settings.value.env);
-    // The variables and the agent are a compose overlay: the running container
-    // is still the old one until it is recreated.
-    emit('apply');
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-  }
-}
+// The variables, the agent and the mounts are compose overlays: the running
+// container is still the old one until it is recreated.
+const {
+  settings,
+  rows,
+  busy,
+  error,
+  mounts,
+  mountsBusy,
+  mountsError,
+  storedFor,
+  pendingMounts,
+  applies,
+  load,
+  saveMounts,
+  save,
+} = useSite(toRef(props, 'name'), toRef(props, 'runtime'), { onApply: () => emit('apply') });
 
 watch(() => [props.name, props.runtime], load, { immediate: true });
 </script>

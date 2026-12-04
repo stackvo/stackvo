@@ -1,7 +1,7 @@
 <script setup>
 import { computed, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { bytes } from '@/lib/format';
+import { bytes, date } from '@/lib/format';
 import { useOperationsStore } from '@/stores/operations';
 import { useProfiler } from '@/composables/useProfiler';
 import FlameView from '@/components/FlameView.vue';
@@ -246,9 +246,7 @@ watch(
           <div class="mono text-body-2">{{ file.id }}</div>
           <div class="text-caption text-medium-emphasis">
             {{ bytes(file.bytes) }}
-            <span v-if="file.modified">
-              · {{ new Date(file.modified * 1000).toLocaleString() }}</span
-            >
+            <span v-if="file.modified"> · {{ date(file.modified * 1000) }}</span>
           </div>
         </div>
         <v-chip v-if="file.compressed" size="x-small" color="warning" variant="tonal">
@@ -291,9 +289,7 @@ watch(
             <div class="mono text-body-2">{{ file.id }}</div>
             <div class="text-caption text-medium-emphasis">
               {{ bytes(file.bytes) }}
-              <span v-if="file.modified">
-                · {{ new Date(file.modified * 1000).toLocaleString() }}</span
-              >
+              <span v-if="file.modified"> · {{ date(file.modified * 1000) }}</span>
             </div>
           </div>
           <v-btn

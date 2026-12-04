@@ -278,8 +278,8 @@ pub fn parse(json: &serde_json::Value) -> (Declared, Vec<crate::hooks::Problem>)
             None => Vec::new(),
             Some(value) => match argv_of(value) {
                 Ok(argv) => argv,
-                Err(message) => {
-                    problems.push(bad(message));
+                Err(e) => {
+                    problems.push(bad(e.message));
                     continue;
                 }
             },
@@ -378,23 +378,31 @@ pub fn parse(json: &serde_json::Value) -> (Declared, Vec<crate::hooks::Problem>)
     (out, problems)
 }
 
+/// A `sidecars` entry in stackvo.json that cannot be read.
+fn malformed(message: &str) -> crate::error::Error {
+    crate::error::Error::new(crate::error::Code::InvalidManifest, message)
+}
+
 /// A JSON array of non-empty strings, or why it is not one.
-fn argv_of(value: &serde_json::Value) -> Result<Vec<String>, String> {
+fn argv_of(value: &serde_json::Value) -> crate::error::Result<Vec<String>> {
     let Some(list) = value.as_array() else {
-        return Err(
+        return Err(malformed(
             "`command` is an argv array, never a command string — nothing \
-                    here splits a line back apart"
-                .into(),
-        );
+                    here splits a line back apart",
+        ));
     };
     if list.is_empty() {
-        return Err("`command` is empty".into());
+        return Err(malformed("`command` is empty"));
     }
     let mut argv = Vec::with_capacity(list.len());
     for item in list {
         match item.as_str() {
             Some(text) if !text.is_empty() => argv.push(text.to_string()),
-            _ => return Err("every element of `command` is a non-empty string".into()),
+            _ => {
+                return Err(malformed(
+                    "every element of `command` is a non-empty string",
+                ))
+            }
         }
     }
     Ok(argv)

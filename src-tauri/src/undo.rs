@@ -251,7 +251,7 @@ async fn running_now() -> Undo {
         }
     }
 
-    if let Ok(projects) = crate::commands::list_projects(&root).await {
+    if let Ok(projects) = crate::inventory::list_projects(&root).await {
         for project in projects.iter().filter(|p| p.running) {
             steps.push(Step::new(
                 "stackvo_project_start",

@@ -1,10 +1,11 @@
 <script setup>
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { listen } from '@tauri-apps/api/event';
 import { useAppearanceStore } from '@/stores/appearance';
 import { useAppStore } from '@/stores/app';
-import { api, asList } from '@/lib/ipc';
+import { bytes } from '@/lib/format';
+import { useLogStream } from '@/composables/useLogStream';
+import { useCopyTick } from '@/composables/useCopyTick';
 import { LEVELS, countByLevel, filterLines, highlight, withLevels } from '@/lib/logs';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 
@@ -65,8 +66,9 @@ const consoleLocale = computed(() =>
 const tc = (key, named) => t(key, named ?? {}, { locale: consoleLocale.value });
 
 const lines = ref([]);
-const streamId = ref(null);
-const error = ref(null);
+/** The stream itself — opening, closing and its error line. See the composable. */
+const stream = useLogStream();
+const { streamId, error, coverage } = stream;
 const follow = ref(true);
 const viewport = ref(null);
 
@@ -76,7 +78,6 @@ const files = ref([]);
 
 /** Fanout only: which projects to follow, and how much of them is covered. */
 const chosen = ref([]);
-const coverage = ref(null);
 
 const query = ref('');
 /** Treat the query as a pattern. Off by default: most searches are a word. */
@@ -94,9 +95,7 @@ const paused = ref(false);
 const pending = ref([]);
 const levels = ref([]);
 
-let unlistenLine = null;
-let unlistenClosed = null;
-let unlistenSources = null;
+const { copy } = useCopyTick();
 
 const MAX_LINES = 2000;
 
@@ -138,11 +137,7 @@ async function jump(line, file) {
   const root = app.workspace?.root;
   const project = lineProject(line);
   if (!root || !project) return;
-  try {
-    await api.openInEditor(`${root}/projects/${project}/${file}`);
-  } catch (e) {
-    error.value = e;
-  }
+  await stream.openInEditor(`${root}/projects/${project}/${file}`);
 }
 
 /**
@@ -223,11 +218,8 @@ const sources = computed(() => {
   return items;
 });
 
-function fileSize(bytes) {
-  if (!Number.isFinite(bytes)) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+function fileSize(n) {
+  return Number.isFinite(n) ? bytes(n) : '';
 }
 
 /** Fanout only: the projects that have any log file at all, with how many. */
@@ -246,56 +238,16 @@ const projectItems = computed(() => {
 });
 
 async function loadFiles() {
-  if (fanout.value) {
-    try {
-      files.value = asList(await api.appLogsAll());
-    } catch {
-      files.value = [];
-    }
-    return;
-  }
-  if (!props.project) {
-    files.value = [];
-    return;
-  }
-  try {
-    files.value = asList(await api.appLogs(props.project));
-  } catch {
-    // A project with no log directories is the common case, not a failure.
-    files.value = [];
-  }
+  files.value = await stream.listFiles({ fanout: fanout.value, project: props.project });
 }
 
-async function openStream() {
-  close();
+function openStream() {
   lines.value = [];
-  error.value = null;
-
-  const target = source.value;
-  coverage.value = null;
-
-  try {
-    // Listen before opening, or the first lines race the subscription.
-    unlistenLine = await listen('logs:line', (event) => {
-      if (event.payload.streamId !== streamId.value) return;
-      const { line, stream, container, source: from, historic } = event.payload;
-      const row = {
-        text: line,
-        stream,
-        // The fanout's seed: what each file already held when the tail
-        // started. Drawn behind a boundary rather than passed off as output
-        // that just arrived — the ordering across files is by file, not time.
-        historic: !!historic,
-        // Present on the fanout only, where one buffer carries many files.
-        project: from ? container : '',
-        // What level inheritance is keyed on: a stack frame must take the
-        // level of the entry above it *in its own file*, not of whichever
-        // project happened to write in between. Doubles as the badge's
-        // tooltip, so the separator is one a human reads — safe as a key
-        // either way, since `is_safe_name` keeps it out of a project name.
-        origin: from ? `${container} · ${from}` : '',
-      };
-
+  return stream.open(
+    fanout.value
+      ? { fanout: true, projects: chosen.value }
+      : { project: props.project, file: source.value, container: props.container },
+    (row) => {
       // Paused: hold the line rather than drop it. Dropping would make the
       // pause a gap in the record; holding makes it a delay.
       if (paused.value) {
@@ -307,46 +259,11 @@ async function openStream() {
       lines.value.push(row);
       if (lines.value.length > MAX_LINES) lines.value.splice(0, lines.value.length - MAX_LINES);
       if (follow.value) scrollToEnd();
-    });
-
-    unlistenClosed = await listen('logs:closed', (event) => {
-      if (event.payload.streamId === streamId.value) streamId.value = null;
-    });
-
-    // Coverage *updates*. The first one comes back from the open call itself,
-    // because an event would race this assignment and leave the line blank
-    // until the next rediscovery thirty seconds later.
-    unlistenSources = await listen('logs:sources', (event) => {
-      if (event.payload.streamId !== streamId.value) return;
-      coverage.value = event.payload;
-    });
-
-    if (fanout.value) {
-      const opened = await api.appLogsAllOpen(chosen.value.length ? [...chosen.value] : null);
-      streamId.value = opened.streamId;
-      coverage.value = opened;
-    } else if (target) {
-      streamId.value = await api.appLogOpen(props.project, target);
-    } else {
-      streamId.value = await api.containerLogsOpen(props.container, 300, true);
     }
-  } catch (e) {
-    error.value = e;
-  }
+  );
 }
 
-function close() {
-  if (streamId.value) {
-    api.containerLogsClose(streamId.value).catch(() => {});
-    streamId.value = null;
-  }
-  if (unlistenLine) unlistenLine();
-  if (unlistenClosed) unlistenClosed();
-  if (unlistenSources) unlistenSources();
-  unlistenLine = null;
-  unlistenClosed = null;
-  unlistenSources = null;
-}
+const close = stream.close;
 
 async function scrollToEnd() {
   await nextTick();
@@ -360,11 +277,7 @@ async function copyVisible() {
   const text = visible.value
     .map((l) => (l.project ? `[${l.project}] ${l.text}` : l.text))
     .join('\n');
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    /* clipboard unavailable */
-  }
+  await copy(text, 'logs');
 }
 
 function toggleLevel(level) {
@@ -400,8 +313,6 @@ watch(source, () => {
 watch(chosen, () => {
   if (props.active && fanout.value) openStream();
 });
-
-onUnmounted(close);
 </script>
 
 <template>

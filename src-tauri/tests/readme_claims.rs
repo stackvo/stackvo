@@ -25,6 +25,8 @@
 //! prose agrees with the code, so that is what is checked — the README stays
 //! hand-written, and a number in it that stops being true fails the build.
 
+mod common;
+
 /// How the `AppHandle` count is arrived at, so a future reader does not have to
 /// reverse-engineer the regex-free scan below.
 ///
@@ -244,8 +246,8 @@ fn registered() -> Vec<String> {
 fn every_implemented_command_is_registered_and_the_reverse() {
     use std::collections::BTreeSet;
 
-    let source = include_str!("../src/commands.rs");
-    let implemented: BTreeSet<String> = scan::command_names(source).into_iter().collect();
+    let source = common::commands_source();
+    let implemented: BTreeSet<String> = scan::command_names(&source).into_iter().collect();
     let registered: BTreeSet<String> = registered().into_iter().collect();
 
     let unregistered: Vec<&String> = implemented.difference(&registered).collect();
@@ -274,8 +276,8 @@ fn every_implemented_command_is_registered_and_the_reverse() {
 /// reach the rest of the command surface.
 #[test]
 fn the_readme_states_the_real_app_handle_count() {
-    let source = include_str!("../src/commands.rs");
-    let (total, with_handle) = scan::commands(source);
+    let source = common::commands_source();
+    let (total, with_handle) = scan::commands(&source);
 
     // The scanner is trusted because the test above proved it agrees with the
     // registration list, not because of a number written down here.
@@ -445,7 +447,7 @@ fn every_mcp_tool_declares_whether_it_writes() {
 /// cannot name a default the enum does not have, or promise a mode that errors.
 #[test]
 fn the_readme_names_the_generator_default_the_enum_actually_carries() {
-    let commands = include_str!("../src/commands.rs");
+    let commands = common::commands_source();
     let enum_start = commands
         .find("pub enum GeneratorEngine")
         .expect("commands.rs declares GeneratorEngine");
@@ -534,7 +536,7 @@ fn the_readme_does_not_deny_a_windows_build_the_matrix_performs() {
 fn the_readme_counts_the_surfaces_it_advertises() {
     let readme = readme();
     let readme_tr = readme_tr();
-    let commands = include_str!("../src/commands.rs");
+    let commands = common::commands_source();
 
     let count = |prefix: &str| {
         commands

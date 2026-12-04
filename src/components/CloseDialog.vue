@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useWindowClose } from '@/composables/useWindowClose';
 
 /**
  * Asked once per close, unless the user says not to ask again.
@@ -12,6 +12,7 @@ import { api } from '@/lib/ipc';
  * value.
  */
 const { t } = useI18n();
+const windowClose = useWindowClose();
 
 const open = defineModel({ type: Boolean, default: false });
 const remember = ref(false);
@@ -32,7 +33,7 @@ const CHOICES = [
 async function choose(action) {
   busy.value = action;
   try {
-    await api.windowCloseAction(action, remember.value);
+    await windowClose.choose(action, remember.value);
   } finally {
     // Only reached if the window survived — 'tray' hides it, the other two
     // exit and this component goes with the process.

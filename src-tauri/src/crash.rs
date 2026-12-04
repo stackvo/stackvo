@@ -110,7 +110,7 @@ impl Facts {
                 .name()
                 .unwrap_or("<unnamed>")
                 .to_string(),
-            seconds: unix_seconds(),
+            seconds: now_secs(),
             backtrace: std::backtrace::Backtrace::force_capture().to_string(),
         }
     }
@@ -162,7 +162,7 @@ fn write(report: &str) -> Option<PathBuf> {
     // exactly what a single-instance app does when a launch loop starts.
     let path = dir.join(format!(
         "crash-{}-{}.txt",
-        stamp(unix_seconds()),
+        stamp(now_secs()),
         std::process::id()
     ));
     std::fs::write(&path, report).ok()?;
@@ -291,7 +291,7 @@ pub fn mark_seen() {
         .first()
         .map(|r| r.name.clone())
         .unwrap_or_default();
-    let _ = std::fs::write(path, newest);
+    let _ = crate::atomic::write(&path, &newest);
 }
 
 fn is_report(path: &Path) -> bool {
@@ -302,7 +302,8 @@ fn is_report(path: &Path) -> bool {
             .is_some_and(|n| n.starts_with("crash-") && n.ends_with(".txt"))
 }
 
-fn unix_seconds() -> i64 {
+/// The wall clock in unix seconds; 0 if the clock is before 1970.
+pub fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

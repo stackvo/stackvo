@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
 import { useCopyTick } from '@/composables/useCopyTick';
+import { useEditor } from '@/composables/useEditor';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 import RemedyAlert from '@/components/project/RemedyAlert.vue';
@@ -46,77 +46,19 @@ const props = defineProps({
 const { t } = useI18n();
 const { copied, copy } = useCopyTick();
 
-const status = ref(null);
-const busy = ref(false);
-const error = ref(null);
-
-const readiness = computed(() => status.value?.readiness ?? null);
-/**
- * The other editor, which needs a file rather than an address.
- *
- * PhpStorm has no attach-to-a-running-container connection type. What it has
- * is Dev Containers, and a dev container that names StackVo's own compose
- * files and this project's service is not a second container — it is the one
- * already running. So this half is a file StackVo writes and a path the user
- * points the IDE at.
- */
-const jetbrains = computed(() => status.value?.jetbrains ?? null);
-/** One reason, not a list: the first is the one to act on. */
-const blocker = computed(() => readiness.value?.blockers?.[0] ?? null);
-const caveats = computed(() => readiness.value?.caveats ?? []);
-const attachable = computed(() => Boolean(readiness.value?.attachable));
-const installed = computed(() => Boolean(status.value?.editorInstalled));
-
-/**
- * Re-read the container.
- *
- * `keepError` is what stops the re-read from swallowing the refusal that
- * caused it. Pressing the button and being told no ends in a fresh read — the
- * container is not what the pane thought it was — and a plain "clear the error
- * first" would blank the sentence explaining why, half a frame after it
- * appeared.
- */
-async function load({ keepError = false } = {}) {
-  try {
-    status.value = await api.editorStatus(props.name);
-    if (!keepError) error.value = null;
-  } catch (e) {
-    // Not fatal to the page: this pane is one button, and a project whose
-    // container cannot be read is a state the rest of the tab already shows.
-    status.value = null;
-    error.value = e;
-  }
-}
-
-async function attach() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.editorAttach(props.name);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    // Re-read either way. A refusal here means the container changed under the
-    // render, and the pane should now be showing what it changed to — with the
-    // refusal still on screen, which is what `keepError` is for.
-    busy.value = false;
-    await load({ keepError: Boolean(error.value) });
-  }
-}
-
-/** Write (or refresh) the file PhpStorm is pointed at. */
-async function writeJetbrains() {
-  busy.value = true;
-  error.value = null;
-  try {
-    await api.editorJetbrainsWrite(props.name);
-  } catch (e) {
-    error.value = e;
-  } finally {
-    busy.value = false;
-    await load({ keepError: Boolean(error.value) });
-  }
-}
+const {
+  busy,
+  error,
+  readiness,
+  jetbrains,
+  blocker,
+  caveats,
+  attachable,
+  installed,
+  load,
+  attach,
+  writeJetbrains,
+} = useEditor(toRef(props, 'name'));
 
 watch(
   () => [props.name, props.running],

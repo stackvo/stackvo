@@ -40,6 +40,9 @@ use serde::Serialize;
 /// (which prefixes `stackvo-` itself) is `stripe-<project>`.
 pub const ID_PREFIX: &str = "stripe-";
 
+/// The family every listener sidecar belongs to.
+pub const SIDECAR: crate::engine::Sidecar = crate::engine::Sidecar { prefix: ID_PREFIX };
+
 pub const IMAGE: &str = "stripe/stripe-cli:latest";
 
 /// The keystore entry the key is kept under, one per project.
@@ -49,11 +52,11 @@ pub const IMAGE: &str = "stripe/stripe-cli:latest";
 /// another account's application, which is the kind of wrong that looks like
 /// it is working.
 pub fn secret_name(project: &str) -> String {
-    format!("stripe-api-key:{project}")
+    crate::secrets::scoped_entry("stripe-api-key", project)
 }
 
 pub fn container_id(project: &str) -> String {
-    format!("{ID_PREFIX}{project}")
+    SIDECAR.id(project)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -169,7 +172,7 @@ pub fn run_args(
         // was rejected" sayable. `stripe_stop` removes it explicitly, and
         // `stripe_start` clears the old one before it starts a new one.
         "--name",
-        &format!("stackvo-{}", container_id(project)),
+        &SIDECAR.container_name(project),
         "--network",
         network,
         "-e",
@@ -203,14 +206,9 @@ pub fn run_args(
 pub async fn status_all() -> Result<Vec<StripeStatus>> {
     use futures_util::StreamExt;
 
-    let containers = crate::engine::stackvo_containers().await?;
     let mut out = Vec::new();
 
-    for (id, info) in containers {
-        let Some(project) = id.strip_prefix(ID_PREFIX) else {
-            continue;
-        };
-
+    for (id, project, info) in SIDECAR.containers().await? {
         let (signing_secret, failure) = if info.running {
             match crate::engine::logs_stream(&id, 200, false) {
                 Ok(stream) => {
@@ -225,11 +223,11 @@ pub async fn status_all() -> Result<Vec<StripeStatus>> {
         };
 
         out.push(StripeStatus {
-            has_key: crate::secrets::read(&secret_name(project))
+            has_key: crate::secrets::read(&secret_name(&project))
                 .ok()
                 .flatten()
                 .is_some(),
-            project: project.to_string(),
+            project,
             running: info.running,
             container: info.name,
             signing_secret,

@@ -20,12 +20,12 @@ const updaterOffer = vi.fn();
 
 vi.mock('@tauri-apps/plugin-updater', () => ({ check: (...a) => check(...a) }));
 vi.mock('@tauri-apps/plugin-process', () => ({ relaunch: (...a) => relaunch(...a) }));
-vi.mock('@/lib/ipc', () => ({
-  api: {
+vi.mock('@/lib/ipc', async () =>
+  (await import('./support/ipc.js')).mockIpc({
     updaterOffer: (...a) => updaterOffer(...a),
     updaterStatus: () => Promise.resolve({ configured: true }),
-  },
-}));
+  })
+);
 
 const { checkForUpdate, channelOf, CHANNEL_PREFERENCE } = await import('../src/lib/updates.js');
 

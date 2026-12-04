@@ -1513,9 +1513,7 @@ pub fn install(
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
-            std::fs::write(&path, bytes).map_err(|e| {
-                Error::new(Code::IoError, format!("writing {}: {e}", path.display()))
-            })?;
+            crate::atomic::write_bytes(&path, &bytes)?;
         }
     }
 
@@ -1542,8 +1540,7 @@ fn write_into(base: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
             Error::new(Code::IoError, format!("creating {}: {e}", parent.display()))
         })?;
     }
-    std::fs::write(&path, bytes)
-        .map_err(|e| Error::new(Code::IoError, format!("writing {}: {e}", path.display())))
+    crate::atomic::write_bytes(&path, bytes)
 }
 
 /// What a bundle came out as.

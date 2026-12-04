@@ -1,7 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { api } from '@/lib/ipc';
+import { useBisect } from '@/composables/useBisect';
 import ErrorAlert from '@/components/ErrorAlert.vue';
 import PaneHeader from '@/components/PaneHeader.vue';
 
@@ -37,52 +37,8 @@ const props = defineProps({
 
 const { t } = useI18n();
 
-const status = ref(null);
-const error = ref(null);
-const busy = ref(false);
-
-// Sensible defaults, and only these two: `HEAD` is where somebody noticed the
-// problem and a revision they have to think about is the other end. Guessing
-// the good one would be guessing the answer.
-const bad = ref('HEAD');
-const good = ref('');
-
-const running = computed(() => status.value?.running === true);
-const found = computed(() => status.value?.culprit ?? null);
-const drift = computed(() => status.value?.drift ?? []);
-
-async function refresh() {
-  try {
-    status.value = await api.bisectStatus(props.name);
-    error.value = null;
-  } catch (e) {
-    // Kept on screen rather than blanking the pane: "I could not ask git" and
-    // "no bisect is running" are different answers.
-    error.value = e;
-  }
-}
-
-async function run(fn) {
-  busy.value = true;
-  error.value = null;
-  try {
-    status.value = await fn();
-  } catch (e) {
-    error.value = e;
-    // The refusal may have left git somewhere; ask rather than assume.
-    await refresh();
-  } finally {
-    busy.value = false;
-  }
-}
-
-const start = () => run(() => api.bisectStart(props.name, bad.value.trim(), good.value.trim()));
-const mark = (verdict) => run(() => api.bisectMark(props.name, verdict));
-const reset = () =>
-  run(async () => {
-    await api.bisectReset(props.name);
-    return await api.bisectStatus(props.name);
-  });
+const { status, error, busy, bad, good, running, found, drift, refresh, start, mark, reset } =
+  useBisect(toRef(props, 'name'));
 
 // Asked when the pane's project changes, and never polled: a bisect only moves
 // when somebody presses one of these buttons.

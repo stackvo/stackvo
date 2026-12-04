@@ -55,7 +55,7 @@ pub const END: &str = "<!-- stackvo:rules:end -->";
 
 /// The suffix of the copy taken before a file is rewritten. The same one
 /// [`crate::agents`] uses, for the same reason.
-pub const BACKUP_SUFFIX: &str = ".stackvo-backup";
+pub const BACKUP_SUFFIX: &str = crate::atomic::BACKUP_SUFFIX;
 
 /// Where a rules file is read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -170,7 +170,7 @@ pub fn target(id: &str) -> Option<&'static Target> {
 pub fn global_path(id: &str) -> Option<PathBuf> {
     let target = target(id)?;
     let relative = target.global?;
-    let home = dirs::home_dir()?;
+    let home = crate::appdir::home()?;
 
     // Codex's home is configurable and the machine this was written on sets it.
     // Joining `~/.codex` would write a file that installation does not read,
@@ -427,25 +427,7 @@ pub fn status(dir: Option<&Path>) -> Vec<TargetStatus> {
 
 /// Read, edit and write one rules file, keeping a copy of what was there.
 fn rewrite(path: &Path, edit: impl FnOnce(&str) -> String) -> Result<String> {
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
-    let updated = edit(&existing);
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| Error::io(format!("creating {}", parent.display()), e))?;
-    }
-
-    // Only when there was something to lose — an empty `.stackvo-backup` reads
-    // as a configuration that was eaten.
-    if !existing.is_empty() {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(BACKUP_SUFFIX);
-        let backup = path.with_file_name(name);
-        std::fs::write(&backup, &existing)
-            .map_err(|e| Error::io(format!("writing {}", backup.display()), e))?;
-    }
-
-    crate::atomic::write(path, &updated)?;
+    crate::atomic::rewrite_with_backup(path, |old| Ok(edit(old)))?;
     Ok(path.display().to_string())
 }
 

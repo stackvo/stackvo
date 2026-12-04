@@ -39,11 +39,11 @@
 //!
 //! ## Why file granularity
 //!
-//! `commands.rs` is fifteen thousand lines with several test modules scattered
-//! through it, so "which function" cannot be answered by reading text. The
-//! honest unit is the file, and the claim each row makes is a sentence about
-//! why that file reads a legacy default at all — which is the thing a reader on
-//! deletion day actually needs.
+//! The command layer is fifteen thousand lines with test modules scattered
+//! through its files, so "which function" cannot be answered by reading text.
+//! The honest unit is the file (each file of `commands/` is its own row), and
+//! the claim each row makes is a sentence about why that file reads a legacy
+//! default at all — which is the thing a reader on deletion day actually needs.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -77,8 +77,8 @@ const ACCESSORS: [&str; 7] = [
 ///
 /// Ordered by what deletion day does to them: `config.rs` loses the constant
 /// and the accessors, `handover.rs` loses its reason to exist, and the other
-/// three lose a branch each.
-const READERS: [(&str, &str); 6] = [
+/// seven lose a branch each.
+const READERS: [(&str, &str); 9] = [
     (
         "config.rs",
         "defines the constant and the accessors; the deletion starts here",
@@ -88,9 +88,27 @@ const READERS: [(&str, &str); 6] = [
         "the migration itself — this is the reason the constant is still here",
     ),
     (
-        "commands.rs",
+        "commands/instance.rs",
+        "`project_requirements` says whether a declared service is switched \
+         on, from `.env` on an unmigrated workspace",
+    ),
+    (
+        "commands/network.rs",
+        "the landing page lists the admin UIs from `.env` on an unmigrated \
+         workspace",
+    ),
+    (
+        "inventory.rs",
         "the pre-migration branch: `list_services` falls back to `.env` when \
-         there is no instance table",
+         there is no instance table. It arrived by moving, out of \
+         `commands.rs`, with the rest of the project and service rows",
+    ),
+    (
+        "hosts.rs",
+        "`service_domains_from` and `sync_service_host` build an admin UI's \
+         hostname from `SERVICE_<ID>_URL` on an unmigrated workspace. Moved \
+         here from `commands.rs` with the rest of \"which names the hosts \
+         file should carry\"",
     ),
     (
         "generator.rs",

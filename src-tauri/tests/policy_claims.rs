@@ -16,6 +16,8 @@
 //! sentence is the difference between a feature and a false guarantee, and it
 //! is exactly the kind of caveat a later edit tidies away.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -349,17 +351,11 @@ fn every_module_that_runs_an_image_asks_the_policy_first() {
     // And the sweep: any *other* production module that names an image literal
     // in a `docker run` shape has to be added above with a decision, not left
     // to be found on somebody's air-gapped machine.
-    let src = repo_root().join("src");
     let mut unlisted = Vec::new();
-    for entry in std::fs::read_dir(&src).expect("src/ is readable") {
-        let path = entry.expect("a directory entry").path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if !name.ends_with(".rs") || owners.contains(&name) {
+    for (name, source) in common::modules() {
+        if owners.contains(&name.as_str()) {
             continue;
         }
-        let source = std::fs::read_to_string(&path).unwrap_or_default();
         // A constant whose name ends in `_IMAGE` is this repository's own
         // spelling for "an image this module runs" — all four owners use it.
         if source.contains("_IMAGE: &str = \"") && !source.contains("policy::run_image") {

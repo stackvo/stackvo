@@ -691,7 +691,7 @@ pub async fn run_sql(root: &Path, service: &str, sql: &str) -> Result<String> {
 /// `engine::logs_tail` returns the startup banner and the line *saying* the log
 /// went elsewhere. See [`crate::querylog::pg_log_path_sql`].
 pub async fn read_tail(container: &str, path: &str, lines: u32) -> Result<String> {
-    let out = tokio::process::Command::new("docker")
+    let out = crate::engine::docker_command()
         .args([
             "exec",
             container,
@@ -780,7 +780,7 @@ async fn run_sql_with(settings: &Settings, sql: &str) -> Result<String> {
         }
     }
 
-    let mut command = tokio::process::Command::new("docker");
+    let mut command = crate::engine::docker_command();
     command.args(&args);
     command.stdout(Stdio::piped());
     command.stderr(Stdio::piped());
@@ -847,11 +847,9 @@ pub struct Connection {
 /// The port an engine listens on inside the network, which is fixed by the
 /// image and never the host port the instance publishes.
 pub fn default_port(kind: Kind) -> u16 {
-    match kind {
-        Kind::Mysql | Kind::Mariadb => 3306,
-        Kind::Postgres => 5432,
-        Kind::Mongo => 27017,
-    }
+    crate::config::service_ports(kind.as_str())
+        .and_then(|s| s.port)
+        .expect("every database kind is in config::SERVICE_PORTS")
 }
 
 /// The scheme a URL-shaped setting (`DATABASE_URL`) uses for this engine.
@@ -1427,7 +1425,7 @@ where
 {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    let mut command = tokio::process::Command::new("docker");
+    let mut command = crate::engine::docker_command();
     command.args(&args);
     command.stderr(Stdio::piped());
     command.stdout(stdout.unwrap_or_else(Stdio::null));

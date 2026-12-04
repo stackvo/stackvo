@@ -71,10 +71,7 @@ pub struct Bundle {
 /// machine where nothing works at all still carries this, and "which version on
 /// which platform" is the first question of every report.
 pub fn about() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+    let seconds = crate::crash::now_secs();
 
     format!(
         "StackVo Desktop diagnostic bundle\n\

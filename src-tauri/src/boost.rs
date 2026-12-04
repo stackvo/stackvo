@@ -279,7 +279,7 @@ pub fn command_line(container: &str, artisan: &[String]) -> Vec<String> {
 /// Bare rather than an absolute path: this is what the rest of the application
 /// runs too, and an absolute path baked into somebody's editor configuration is
 /// a registration that breaks when Docker Desktop moves.
-pub const DOCKER: &str = "docker";
+pub const DOCKER: &str = crate::engine::DOCKER;
 
 // ------------------------------------------------------- the project's files
 

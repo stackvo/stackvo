@@ -2,7 +2,7 @@
 import { computed, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAppStore } from '@/stores/app';
-import { api } from '@/lib/ipc';
+import { useOpener } from '@/composables/useOpener';
 import { useSharedEnvEditor } from '@/composables/useEnvEditor';
 import {
   useStackShape,
@@ -29,6 +29,7 @@ import ManagedBadge from '@/components/settings/ManagedBadge.vue';
  */
 const { t } = useI18n();
 const app = useAppStore();
+const { openInBrowser } = useOpener();
 
 /**
  * `regenerating` is the parent's operation, not this pane's.
@@ -283,7 +284,7 @@ onMounted(() => {
       prepend-icon="mdi-view-dashboard-outline"
       class="mt-3"
       :disabled="!proxy?.running"
-      @click="api.openInBrowser(proxyDashboard)"
+      @click="openInBrowser(proxyDashboard)"
     >
       {{ t('settings.shape.proxyDashboard') }}
     </v-btn>

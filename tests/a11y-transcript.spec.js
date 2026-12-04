@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { mockIpc } from './support/ipc.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { mount } from '@vue/test-utils';
@@ -103,12 +104,9 @@ function announcements(root) {
 
 async function readPage(name) {
   vi.resetModules();
-  vi.doMock('@/lib/ipc', () => ({
-    StackvoError: class extends Error {},
-    call: vi.fn(),
-    asList: (value) => (Array.isArray(value) ? value : []),
-    api: new Proxy({}, { get: () => () => Promise.resolve(undefined) }),
-  }));
+  vi.doMock('@/lib/ipc', () =>
+    mockIpc(new Proxy({}, { get: () => () => Promise.resolve(undefined) }))
+  );
   vi.doMock('@/lib/events', async (importOriginal) => ({
     ...(await importOriginal()),
     listenAll: async () => () => {},
@@ -227,7 +225,7 @@ describe('screen reader transcript', () => {
           out += `| # | Role | Announced as |\n| --- | --- | --- |\n`;
           found.forEach((f, i) => {
             const name = f.name || '**(nothing — announced by its role alone)**';
-            out += `| ${i + 1} | ${f.role} | ${name.replace(/\|/g, '\\|')} |\n`;
+            out += `| ${i + 1} | ${f.role} | ${name.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')} |\n`;
           });
         }
       }

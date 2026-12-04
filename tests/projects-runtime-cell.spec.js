@@ -1,11 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { globalOptions } from './support/mount.js';
 import { readFileSync } from 'node:fs';
 import { createPinia, setActivePinia } from 'pinia';
-import { createRouter, createMemoryHistory } from 'vue-router';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
 import { createI18n } from 'vue-i18n';
 import en from '@/i18n/locales/en.js';
 
@@ -23,29 +20,14 @@ import en from '@/i18n/locales/en.js';
  * pinning: not a crash, a confident wrong answer.
  *
  * So the table is checked against the *backend's* list of runtimes rather than
- * against a list retyped here. `IMPLEMENTED_RUNTIMES` in `commands.rs` is what
+ * against a list retyped here. `IMPLEMENTED_RUNTIMES` in `inventory.rs` is what
  * decides which runtimes exist; a ninth one added there should fail this test
  * rather than quietly render as PHP.
  */
 
-const vuetify = createVuetify({ components, directives });
-
 const replies = {};
 
-vi.mock('@/lib/ipc', () => ({
-  StackvoError: class extends Error {},
-  call: vi.fn(),
-  asList: (value) => (Array.isArray(value) ? value : []),
-  api: new Proxy(
-    {},
-    {
-      get: (_t, name) => () => {
-        const reply = replies[name];
-        return Promise.resolve(reply);
-      },
-    }
-  ),
-}));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpcReplies(replies));
 
 vi.mock('@/lib/events', async (importOriginal) => ({
   ...(await importOriginal()),
@@ -90,17 +72,7 @@ async function render() {
     },
     {
       attachTo: host,
-      global: {
-        plugins: [
-          createPinia(),
-          createRouter({
-            history: createMemoryHistory(),
-            routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }],
-          }),
-          vuetify,
-          i18n,
-        ],
-      },
+      global: globalOptions({ pinia: true, router: true, i18n }),
     }
   );
 
@@ -137,7 +109,8 @@ const NAMES = {
 
 describe('the runtime column', () => {
   it('is checked against every runtime the backend builds', async () => {
-    const rust = readFileSync('src-tauri/src/commands.rs', 'utf8');
+    // In `inventory.rs` since the catalogue moved out of `commands.rs`.
+    const rust = readFileSync('src-tauri/src/inventory.rs', 'utf8');
     // `\s*` across the `=`: the declaration wraps onto its own line, and a
     // regex that only matched the one-line form would report the constant as
     // "moved or renamed" the first time somebody ran the formatter.

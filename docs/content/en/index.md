@@ -18,7 +18,7 @@ hero:
   shots:
     - { file: web/dashboard.webp, label: Dashboard, alt: "The dashboard: CPU, memory, disk, network and the running projects" }
     - { file: web/projects.webp, label: Projects, alt: "The projects page: every project and the state of its container" }
-    - { file: web/project-detail.webp, label: Project page, alt: "A project's page: 45 panes, one subject each" }
+    - { file: web/project-detail.webp, label: Project page, alt: "A project's page: one pane per subject" }
     - { file: web/mail.webp, label: Mail, alt: "The mail inbox: everything the app sent, read inside the window" }
     - { file: web/logs.webp, label: Logs, alt: "Every project's logs in one place, live" }
   secondary:

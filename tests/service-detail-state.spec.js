@@ -1,11 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
-import { createVuetify } from 'vuetify';
-import * as components from 'vuetify/components';
-import * as directives from 'vuetify/directives';
-import { createPinia } from 'pinia';
 import { i18n } from '@/i18n';
 import ServiceDetailSheet from '@/components/ServiceDetailSheet.vue';
+import { globalOptions } from './support/mount.js';
 
 /**
  * What the detail sheet says about a container that is not simply fine.
@@ -41,10 +38,8 @@ const api = vi.hoisted(() => ({
   openInBrowser: vi.fn(),
 }));
 
-vi.mock('@/lib/ipc', () => ({ api, asList: (v) => (Array.isArray(v) ? v : []) }));
+vi.mock('@/lib/ipc', async () => (await import('./support/ipc.js')).mockIpc(api));
 vi.mock('@/lib/events', () => ({ listenAll: vi.fn(async () => () => {}) }));
-
-const vuetify = createVuetify({ components, directives });
 
 const KIBANA = {
   id: 'kibana-9-4-4',
@@ -91,7 +86,7 @@ const mountSheet = (service) =>
       // Pinia because the logs tab mounts `LogView`, which reads the log store
       // for its follow/wrap preferences. The companion test is the one that
       // gets that far.
-      global: { plugins: [vuetify, i18n, createPinia()], stubs: { teleport: true } },
+      global: globalOptions({ pinia: true, stubs: { teleport: true } }),
     }
   );
 

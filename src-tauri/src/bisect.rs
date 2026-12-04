@@ -250,9 +250,8 @@ fn runtime_version(manifest: &crate::manifest::Manifest) -> Option<&str> {
 /// have to know which of the two each message lands on, which changes between
 /// versions.
 async fn git(dir: &Path, args: &[&str]) -> Result<(bool, String)> {
-    let out = tokio::process::Command::new("git")
+    let out = crate::git::command_async(dir)
         .args(args)
-        .current_dir(dir)
         .output()
         .await
         .map_err(|e| Error::io("running git".to_string(), e))?;
