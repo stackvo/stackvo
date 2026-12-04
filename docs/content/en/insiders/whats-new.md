@@ -4,6 +4,50 @@ Each release, as the person using the app sees it. The
 [changelog](changelog.md) has every change with the reasoning; this page has
 the ones that change what you can do.
 
+## 0.3.4 — 4 December 2026
+
+**PHP 8.5**
+
+- **A PHP 8.5 project builds.** With the default extensions, with Xdebug,
+  or with `redis` or `igbinary`, the image failed and the project page kept
+  saying it had never been built. Each of those extensions now installs a
+  release that compiles on 8.5; earlier PHP versions keep what they had.
+
+**Projects**
+
+- **A project can mount a directory that sits beside it.** A project that
+  loads a shared library from a path such as `../cbglib` found nothing
+  there. The Site pane now lists host directories and mounts them next to
+  the project, read-only by default. A mount takes effect only after it is
+  saved from the pane on this machine, so a cloned repository cannot mount
+  anything by itself.
+- **"Check my setup" names what the build would trip over.** It now also
+  reads the project's own PHP settings: a PHP version with no image, an
+  extension PHP removed, a document root that does not exist. Where the
+  app knows the repair, the line carries it as a button.
+  `stackvo verify` prints the same lines.
+
+**Speed**
+
+- **The Catalogue opens and folds without a pause.** The page drew every
+  service and version whether shown or not; it now draws only the open
+  branches.
+- **The window no longer freezes during slow operations.** Commands that
+  start a process or touch files ran on the thread that draws the window;
+  they run in the background now.
+
+**Assistants**
+
+- **Starting, stopping or restarting a project from an assistant does what
+  the window does.** The project's approved hooks run, and a restart is a
+  restart, not a stop followed by a start.
+
+**Fixed**
+
+- **Dates follow the app's language.** A Turkish window on an
+  English-language machine showed English dates.
+- **The dumps view no longer shows a dump twice.**
+
 ## 0.3.3 — 24 October 2026
 
 A maintenance release: the fixes below, and the TLS, archive and async

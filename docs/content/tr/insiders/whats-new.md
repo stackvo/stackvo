@@ -4,6 +4,49 @@ Her sürüm, uygulamayı kullanan kişinin gördüğü hâliyle.
 [Değişiklik günlüğü](changelog.md) her değişikliği gerekçesiyle taşır; bu
 sayfa yapabildiklerinizi değiştirenleri.
 
+## 0.3.4 — 4 Aralık 2026
+
+**PHP 8.5**
+
+- **PHP 8.5 projesi derleniyor.** Varsayılan eklentilerle, Xdebug'la ya da
+  `redis` veya `igbinary` ile imaj oluşmuyor, proje sayfası da hiç
+  derlenmediğini söylemeyi sürdürüyordu. Bu eklentilerin her biri artık
+  8.5'te derlenen bir sürümle kuruluyor; önceki PHP sürümleri eskisi gibi.
+
+**Projeler**
+
+- **Bir proje, yanındaki bir dizini bağlayabiliyor.** Ortak bir kütüphaneyi
+  `../cbglib` gibi bir yoldan yükleyen proje orada hiçbir şey bulamıyordu.
+  Site paneli artık ana makinedeki dizinleri listeliyor ve projenin yanına
+  bağlıyor; varsayılan olarak salt okunur. Bir bağlama ancak bu makinede
+  panelden kaydedildikten sonra geçerli olur; klonlanan bir depo kendi
+  başına hiçbir şey bağlayamaz.
+- **"Kurulumumu kontrol et" derlemenin neye takılacağını söylüyor.** Artık
+  projenin kendi PHP ayarlarını da okuyor: imajı olmayan bir PHP sürümü,
+  PHP'nin kaldırdığı bir eklenti, var olmayan bir belge kökü. Uygulamanın
+  onarımı bildiği yerde satır onu bir düğme olarak taşıyor.
+  `stackvo verify` aynı satırları yazdırıyor.
+
+**Hız**
+
+- **Katalog beklemeden açılıyor ve katlanıyor.** Sayfa, görünsün görünmesin
+  her servisi ve sürümü çiziyordu; artık yalnızca açık dalları çiziyor.
+- **Pencere yavaş işlemlerde artık donmuyor.** Süreç başlatan ya da dosyaya
+  dokunan komutlar pencereyi çizen iş parçacığında çalışıyordu; artık arka
+  planda çalışıyor.
+
+**Asistanlar**
+
+- **Bir projeyi asistandan başlatmak, durdurmak ya da yeniden başlatmak
+  pencerenin yaptığını yapıyor.** Projenin onaylı hook'ları çalışıyor;
+  yeniden başlatma da durdurup başlatma değil, yeniden başlatma.
+
+**Düzeltilenler**
+
+- **Tarihler uygulamanın dilini izliyor.** İngilizce bir makinedeki Türkçe
+  pencere tarihleri İngilizce gösteriyordu.
+- **Dump görünümü aynı dump'ı iki kez göstermiyor.**
+
 ## 0.3.3 — 24 Ekim 2026
 
 Bakım sürümü: aşağıdaki düzeltmeler ve on yayımlanmış güvenlik duyurusunu
