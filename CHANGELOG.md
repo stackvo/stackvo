@@ -5,6 +5,8 @@ versioning is [semver](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-04
+
 ### Fixed
 
 - **A PHP 8.5 project with the default extensions gets an image.** Three
