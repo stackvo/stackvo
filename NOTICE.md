@@ -687,10 +687,10 @@ Counted from 607 Rust crates and 90 npm packages.
 | @babel/parser | 8.0.7 | MIT |
 | @babel/types | 7.29.14 | MIT |
 | @babel/types | 8.0.6 | MIT |
-| @intlify/core-base | 11.4.19 | MIT |
-| @intlify/devtools-types | 11.4.19 | MIT |
-| @intlify/message-compiler | 11.4.19 | MIT |
-| @intlify/shared | 11.4.19 | MIT |
+| @intlify/core-base | 11.4.22 | MIT |
+| @intlify/devtools-types | 11.4.22 | MIT |
+| @intlify/message-compiler | 11.4.22 | MIT |
+| @intlify/shared | 11.4.22 | MIT |
 | @jridgewell/gen-mapping | 0.3.13 | MIT |
 | @jridgewell/remapping | 2.3.5 | MIT |
 | @jridgewell/resolve-uri | 3.1.2 | MIT |
@@ -765,7 +765,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | unplugin | 3.7.0 | MIT |
 | unplugin-utils | 0.3.2 | MIT |
 | vue | 3.5.45 | MIT |
-| vue-i18n | 11.4.19 | MIT |
+| vue-i18n | 11.4.22 | MIT |
 | vue-router | 5.5.1 | MIT |
 | vuetify | 3.13.7 | MIT |
 | webpack-virtual-modules | 0.6.2 | MIT |
