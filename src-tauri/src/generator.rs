@@ -763,11 +763,18 @@ pub fn lang_dockerignore(runtime: &str) -> Option<&'static str> {
         "python" => Some(
             "__pycache__\n*.pyc\n.venv\nvenv\n.mypy_cache\n.pytest_cache\n.git\n.gitignore\n*.log\nDockerfile\n.dockerignore\n",
         ),
-        "go" => Some("bin\n.git\n.gitignore\n*.log\nDockerfile\n.dockerignore\n"),
+        // `node_modules` in both: a Go or Rust application with a Vite
+        // frontend — Laravel for Go and for Rust are two — keeps a
+        // `package.json` at its root, and the tree a host `npm install` leaves
+        // is hundreds of megabytes of host-platform binaries the image neither
+        // runs nor should carry. The built assets in `public/build` still come.
+        "go" => Some("bin\nnode_modules\n.git\n.gitignore\n*.log\nDockerfile\n.dockerignore\n"),
         "ruby" => Some(
             ".bundle\nvendor/bundle\nlog\ntmp\n.git\n.gitignore\n*.log\nDockerfile\n.dockerignore\n",
         ),
-        "rust" => Some("target\n.git\n.gitignore\n*.log\nDockerfile\n.dockerignore\n"),
+        "rust" => Some(
+            "target\nnode_modules\n.git\n.gitignore\n*.log\nDockerfile\n.dockerignore\n",
+        ),
         // The lockfile is deliberately NOT excluded, in either of these: it is
         // the whole point of copying the project in. What must not come is the
         // installed tree — a `node_modules` built on an arm64 laptop carries

@@ -54,7 +54,23 @@ fn read(relative: &str) -> String {
 /// adding a fourth is a decision somebody writes down — which is what happened
 /// with the second and third: `spx.rs` was written, this test failed, and the
 /// reason had to be typed out before it passed. `tooling.rs` went the same way.
-const OTHER_REPOSITORIES: [(&str, &str); 5] = [
+const OTHER_REPOSITORIES: [(&str, &str); 7] = [
+    (
+        "laravel/go",
+        "the Laravel for Go application skeleton. The documented install is `laravel new \
+         --go`, a native CLI no installer image carries, and what it does is clone this \
+         repository; scaffold.rs runs that clone — shallow, default branch — in the \
+         throwaway installer container. Not pinned, for the same reason as Goravel: the \
+         template exists to install the newest release. Bounded to the moment a user asks \
+         for a Laravel for Go project",
+    ),
+    (
+        "laravel/rust",
+        "the Laravel for Rust application skeleton, cloned by scaffold.rs exactly as \
+         `laravel/go` is and for the same reasons — `laravel new --rust` is the native CLI \
+         doing this clone. Not pinned, and bounded to the moment a user asks for a Laravel \
+         for Rust project",
+    ),
     (
         "goravel/goravel",
         "the Goravel application skeleton, which has no installer package to call: the \

@@ -76,7 +76,7 @@ use Outcome::{Framework, RuntimeOnly};
 /// two-file hello world has to offer and all the generator needs. Goravel is
 /// a full skeleton and still a Go module first: the same marker, with the
 /// `go` directive it carries read as the floor the project is built on.
-const TEMPLATES: [(&str, Outcome); 33] = [
+const TEMPLATES: [(&str, Outcome); 35] = [
     ("laravel", Framework("laravel")),
     ("wordpress", Framework("wordpress")),
     ("symfony", Framework("symfony")),
@@ -122,6 +122,17 @@ const TEMPLATES: [(&str, Outcome); 33] = [
     (
         "goravel",
         RuntimeOnly("the skeleton is a Go module like any other — `go.mod` gives the go runtime, and its `go 1.25.0` directive is read as the floor the project is put on; nothing in the tree says `goravel` in a way a rule could key off without matching every module that imports the framework"),
+    ),
+    // Laravel for Go and for Rust both serve from the bare binary — `./app`
+    // and `cargo run --release` with no subcommand — which is exactly the
+    // runtime's default start, so the runtime marker is the whole answer.
+    (
+        "laravelgo",
+        RuntimeOnly("the skeleton is a Go module named `app` — `go.mod` gives the go runtime and its `go 1.27` directive the floor; the default `/app/server` start is how Laravel for Go serves, so a framework name would change nothing the generator writes"),
+    ),
+    (
+        "laravelrust",
+        RuntimeOnly("`Cargo.toml` gives the rust runtime, and the default `cargo run --release` is how Laravel for Rust serves — with no subcommand the binary starts the server, unlike Loco's, so no framework rule is needed to get the start command right"),
     ),
     // Named rather than runtime-only because each needs a start command the
     // runtime's default would get wrong — which is the whole reason detection

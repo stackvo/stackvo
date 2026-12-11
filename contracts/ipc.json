@@ -2013,7 +2013,7 @@
       "kind": "operation",
       "args": {
         "name": "string",
-        "template": "'laravel'|'symfony'|'cakephp'|'yii'|'codeigniter'|'laminas'|'slim'|'wordpress'|'drupal'|'prestashop'|'statamic'|'typo3'|'tina'|'nextjs'|'nuxt'|'vue'|'react'|'svelte'|'astro'|'nest'|'angular'|'django'|'rails'|'goravel'|'masonite'|'adonisjs'|'loco'|'gin'|'echo'|'flask'|'fastapi'|'sinatra'|'rocket'"
+        "template": "'laravel'|'symfony'|'cakephp'|'yii'|'codeigniter'|'laminas'|'slim'|'wordpress'|'drupal'|'prestashop'|'statamic'|'typo3'|'tina'|'nextjs'|'nuxt'|'vue'|'react'|'svelte'|'astro'|'nest'|'angular'|'django'|'rails'|'goravel'|'laravelgo'|'laravelrust'|'masonite'|'adonisjs'|'loco'|'gin'|'echo'|'flask'|'fastapi'|'sinatra'|'rocket'"
       },
       "returns": "OperationId",
       "emits": [
