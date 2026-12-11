@@ -3539,6 +3539,8 @@ export default {
       angular: 'Angular',
       typo3: 'TYPO3',
       goravel: 'Goravel',
+      laravelgo: 'Laravel (Go)',
+      laravelrust: 'Laravel (Rust)',
       masonite: 'Masonite',
       adonisjs: 'AdonisJS',
       loco: 'Loco',
@@ -3555,7 +3557,8 @@ export default {
       cms: 'CMS & e-commerce',
       python: 'Python',
       go: 'Go',
-      other: 'Ruby & Rust',
+      ruby: 'Ruby',
+      rust: 'Rust',
     },
     detectedHint:
       'The runtime, web server and document root come from the files the installer writes — Laravel serves from public/, WordPress from the project root. They are editable afterwards in the project’s settings.',

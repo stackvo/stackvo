@@ -34,8 +34,8 @@ const form = ref(blankForm());
  */
 const template = ref('empty');
 /**
- * Which group is expanded. Thirty-three templates in one column was a scroll
- * with no landmarks; as an accordion the panel opens to six headings, and the
+ * Which group is expanded. Thirty-five templates in one column was a scroll
+ * with no landmarks; as an accordion the panel opens to seven headings, and the
  * chosen one is named on its heading so a closed panel still answers "what did
  * I pick".
  */
@@ -57,8 +57,9 @@ const TEMPLATE_GROUPS = [
     items: ['nextjs', 'nuxt', 'vue', 'react', 'svelte', 'astro', 'nest', 'angular', 'adonisjs'],
   },
   { key: 'python', items: ['django', 'masonite', 'fastapi', 'flask'] },
-  { key: 'go', items: ['goravel', 'gin', 'echo'] },
-  { key: 'other', items: ['rails', 'sinatra', 'loco', 'rocket'] },
+  { key: 'go', items: ['laravelgo', 'goravel', 'gin', 'echo'] },
+  { key: 'ruby', items: ['rails', 'sinatra'] },
+  { key: 'rust', items: ['laravelrust', 'loco', 'rocket'] },
 ];
 /**
  * Which runtime each template installs.
@@ -97,11 +98,13 @@ const TEMPLATE_RUNTIME = {
   fastapi: 'python',
   flask: 'python',
   goravel: 'go',
+  laravelgo: 'go',
   gin: 'go',
   echo: 'go',
   rails: 'ruby',
   sinatra: 'ruby',
   loco: 'rust',
+  laravelrust: 'rust',
   rocket: 'rust',
 };
 const TEMPLATE_ICONS = {
@@ -130,6 +133,8 @@ const TEMPLATE_ICONS = {
   angular: 'mdi-angular',
   typo3: 'mdi-alpha-t-box-outline',
   goravel: 'mdi-language-go',
+  laravelgo: 'mdi-laravel',
+  laravelrust: 'mdi-laravel',
   masonite: 'mdi-wall',
   adonisjs: 'mdi-alpha-a-box-outline',
   loco: 'mdi-train',
@@ -145,7 +150,7 @@ const TEMPLATE_ICONS = {
  *
  * A pseudo-template rather than a fourth control, because it answers the same
  * question the others do — what fills the directory — and a separate toggle
- * beside a list of thirty-three choices would be a second place to look for
+ * beside a list of thirty-five choices would be a second place to look for
  * one answer.
  */
 const CLONE = 'git';

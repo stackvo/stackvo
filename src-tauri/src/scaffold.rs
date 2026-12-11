@@ -168,6 +168,62 @@ const GORAVEL_INSTALL: &str = "git clone --depth=1 https://github.com/goravel/go
  && sed -i 's/^APP_HOST=.*/APP_HOST=0.0.0.0/; s/^APP_PORT=.*/APP_PORT=8080/' .env \
  && go run . artisan key:generate";
 
+/// Laravel for Go and Laravel for Rust, from their public application
+/// skeletons — the two halves share everything but the repository.
+///
+/// The documented install is `laravel new example-app --go` (or `--rust`), and
+/// that `laravel` is a native binary from `laravel.com/install.sh`, not a
+/// package any image here carries. What it does is clone the skeleton, write
+/// `.env` with an `APP_KEY` and install the frontend; each of those is done
+/// below directly, so the installer needs nothing but git and npm — which is
+/// why both run on `NODE_IMAGE`. Neither needs its own toolchain at this
+/// point: the Go skeleton commits its `go.sum` and the Rust one resolves its
+/// crates in the project's own `cargo build --release`, on the image the
+/// project builds from.
+///
+/// What `.env` gets, line by line:
+///
+/// - `APP_KEY` is `base64:` and 32 random bytes, the form both frameworks'
+///   `key:generate` writes for the default AES-256-CBC cipher. Generated here
+///   rather than with `key:generate` because for Rust that would compile the
+///   whole application inside a throwaway container to produce 44 characters.
+/// - `SERVER_HOST=0.0.0.0` and `SERVER_PORT=8080`: both default to
+///   `127.0.0.1:8000`, which inside a container answers nothing from outside
+///   it; 8080 is what `manifest::lang_defaults` gives the Go and Rust
+///   runtimes, so Traefik and the server agree without anyone editing either.
+/// - `SESSION_DRIVER=cookie` and `CACHE_STORE=memory`: the skeletons ship
+///   `database` for both, against a Postgres on `127.0.0.1` that a new project
+///   does not have, so the very first request would fail on the session. Both
+///   frameworks open connections lazily on the first query, so with these two
+///   the welcome page loads with no database at all; switching back to
+///   `database` is one line once a Postgres service is attached.
+///
+/// The frontend is built (`npm run build` → `public/build`) because the
+/// welcome page is an Inertia page and renders against Vite's manifest, and
+/// neither runtime image has Node to build it later. `node_modules` is removed
+/// afterwards: the Go and Rust Dockerfiles `COPY . .`, and a host tree of
+/// platform-specific binaries is exactly what must not reach an image.
+/// `.github` goes for the reason it goes from Goravel; `.gitignore` stays.
+macro_rules! laravel_skeleton_install {
+    ($repo:literal) => {
+        concat!(
+            "git clone --depth=1 ",
+            $repo,
+            " . \
+ && rm -rf .git .github \
+ && cp .env.example .env \
+ && sed -i \"s|^APP_KEY=.*|APP_KEY=base64:$(head -c 32 /dev/urandom | base64 -w0)|; \
+s|^SESSION_DRIVER=.*|SESSION_DRIVER=cookie|; s|^CACHE_STORE=.*|CACHE_STORE=memory|\" .env \
+ && printf '\\nSERVER_HOST=0.0.0.0\\nSERVER_PORT=8080\\n' >> .env \
+ && npm ci --no-audit --no-fund \
+ && npm run build \
+ && rm -rf node_modules"
+        )
+    };
+}
+const LARAVEL_GO_INSTALL: &str = laravel_skeleton_install!("https://github.com/laravel/go.git");
+const LARAVEL_RUST_INSTALL: &str = laravel_skeleton_install!("https://github.com/laravel/rust.git");
+
 /// A framework this module knows how to install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -200,6 +256,9 @@ pub enum Template {
     // Goravel is a Go application skeleton the way Laravel is a PHP one, and
     // installs the way its documentation says: clone, tidy, key:generate.
     Goravel,
+    // Laravel itself, on the two runtimes it now ships for besides PHP.
+    LaravelGo,
+    LaravelRust,
     // Three more of that shape, one per lang runtime: Masonite (Python),
     // AdonisJS (Node) and Loco (Rust), each by its own scaffolder.
     Masonite,
@@ -215,7 +274,7 @@ pub enum Template {
 }
 
 impl Template {
-    pub const ALL: [Template; 33] = [
+    pub const ALL: [Template; 35] = [
         Template::Laravel,
         Template::Wordpress,
         Template::Symfony,
@@ -240,6 +299,8 @@ impl Template {
         Template::Angular,
         Template::Typo3,
         Template::Goravel,
+        Template::LaravelGo,
+        Template::LaravelRust,
         Template::Masonite,
         Template::Adonisjs,
         Template::Loco,
@@ -277,6 +338,8 @@ impl Template {
             Template::Angular => "angular",
             Template::Typo3 => "typo3",
             Template::Goravel => "goravel",
+            Template::LaravelGo => "laravelgo",
+            Template::LaravelRust => "laravelrust",
             Template::Masonite => "masonite",
             Template::Adonisjs => "adonisjs",
             Template::Loco => "loco",
@@ -327,6 +390,8 @@ impl Template {
             Template::Django
             | Template::Rails
             | Template::Goravel
+            | Template::LaravelGo
+            | Template::LaravelRust
             | Template::Masonite
             | Template::Loco => self.lang_installer(),
             Template::Gin
@@ -682,6 +747,12 @@ impl Template {
             // is the sequence in GORAVEL_INSTALL, run on the toolchain the
             // project will build with. The official image has git.
             Template::Goravel => Installer::Container(GO_IMAGE, &["sh", "-c", GORAVEL_INSTALL]),
+            Template::LaravelGo => {
+                Installer::Container(NODE_IMAGE, &["sh", "-c", LARAVEL_GO_INSTALL])
+            }
+            Template::LaravelRust => {
+                Installer::Container(NODE_IMAGE, &["sh", "-c", LARAVEL_RUST_INSTALL])
+            }
             Template::Masonite => Installer::Container(PYTHON_IMAGE, &["sh", "-c", MASONITE_INSTALL]),
             Template::Loco => Installer::Container(RUST_IMAGE, &["sh", "-c", LOCO_INSTALL]),
             _ => unreachable!("{} is not a lang template", self.as_str()),
@@ -974,7 +1045,7 @@ mod tests {
         // Each one is a different installer contract, and the count is here so
         // that adding an enum variant without adding it to `ALL` fails rather
         // than producing a template nothing can offer.
-        assert_eq!(Template::ALL.len(), 33);
+        assert_eq!(Template::ALL.len(), 35);
     }
 
     #[test]
@@ -1065,6 +1136,55 @@ mod tests {
         ] {
             assert!(line.contains(step), "loco install lacks `{step}`: {line}");
         }
+    }
+
+    #[test]
+    fn laravel_for_go_and_rust_clone_their_skeleton_and_boot_without_a_database() {
+        for (t, repo) in [
+            (Template::LaravelGo, "https://github.com/laravel/go.git"),
+            (Template::LaravelRust, "https://github.com/laravel/rust.git"),
+        ] {
+            let line = run_args(t, "/x", None).unwrap().join(" ");
+            // git and npm are all the steps need, and the frontend build needs
+            // Node, so the node image rather than the runtime's own.
+            assert!(line.contains(NODE_IMAGE), "{t:?} runs on {line}");
+            for step in [
+                &format!("git clone --depth=1 {repo} .") as &str,
+                "rm -rf .git .github ",
+                "cp .env.example .env",
+                // The form `key:generate` writes, without compiling anything.
+                "APP_KEY=base64:$(head -c 32 /dev/urandom | base64 -w0)",
+                // Reachable from Traefik, on the port the runtime defaults to.
+                "SERVER_HOST=0.0.0.0",
+                "SERVER_PORT=8080",
+                // No Postgres yet, so nothing the first request touches may
+                // need one.
+                "SESSION_DRIVER=cookie",
+                "CACHE_STORE=memory",
+                "npm ci --no-audit --no-fund && npm run build && rm -rf node_modules",
+            ] {
+                assert!(line.contains(step), "{t:?} install lacks `{step}`: {line}");
+            }
+            assert!(
+                !line.contains("rm -rf .git*"),
+                "the ignore file must survive"
+            );
+            // The continuation lines of the macro must keep their separators.
+            assert!(
+                !line.contains(".github&&") && !line.contains("|;s|"),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            crate::manifest::lang_defaults("go").unwrap().port,
+            8080,
+            "SERVER_PORT above is the go runtime's port"
+        );
+        assert_eq!(
+            crate::manifest::lang_defaults("rust").unwrap().port,
+            8080,
+            "SERVER_PORT above is the rust runtime's port"
+        );
     }
 
     #[test]

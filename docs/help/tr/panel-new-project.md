@@ -44,7 +44,7 @@ Uygulamanız `0.0.0.0` adresine bağlanmalıdır. Yalnızca `127.0.0.1` dinleyen
 
 ## Çatı şablonu
 
-Şablonlar çalışma ortamına göre gruplanmıştır: PHP, JavaScript, CMS ve e-ticaret, Python, Go, Ruby ve Rust. Grup başlığı, seçimin ima ettiği çalışma ortamıdır — Nuxt seçmek Node seçmektir.
+Şablonlar çalışma ortamına göre gruplanmıştır: PHP, JavaScript, CMS ve e-ticaret, Python, Go, Ruby, Rust. Grup başlığı, seçimin ima ettiği çalışma ortamıdır — Nuxt seçmek Node seçmektir.
 
 Süreç şöyle işler:
 
@@ -57,6 +57,8 @@ Bu yüzden şablon seçildiğinde formdaki çalışma ortamı alanları gizlenir
 İlk çalıştırma kurucu imajını indirir. Birkaç dakika sürebilir.
 
 Her şablon çatının **en son sürümünü** kurar. Go şablonları (Goravel, Gin, Echo) bunu oluşturma anında `go mod tidy` ile çözer; `go.mod` ve `go.sum` diskinize sabitlenmiş olarak iner, tıpkı PHP şablonlarında `composer.lock`'un indiği gibi.
+
+**Laravel (Go)** ve **Laravel (Rust)**, Laravel'in kendi uygulama iskeletlerinden başlar; `laravel new --go` / `--rust` komutunun yaptığı klonun aynısıdır. Kurucu `.env` dosyasını yeni bir `APP_KEY` ile yazar, sunucuyu proxy'nin erişebileceği `0.0.0.0:8080` adresine bağlar ve ön yüzü bir kez derler. Oturumlar `cookie` sürücüsünü, önbellek `memory` deposunu kullanır; böylece karşılama sayfası veritabanı olmadan açılır. Bir PostgreSQL servisi bağladığınızda `.env` içinde `DATABASE_URL` değerini ayarlayıp `SESSION_DRIVER` ve `CACHE_STORE` değerlerini yeniden `database` yapın. Laravel for Go, Go 1.27 veya üstünü; Laravel for Rust, Rust 1.99 veya üstünü ister.
 
 Projenin konulduğu çalışma ortamı, o sürümün istediğinin altına hiç düşmez. Bir Go projesi, çalışma alanının varsayılan Go sürümü ile `go.mod` içindeki `go` yönergesinden yüksek olanıyla derlenir (Goravel 1.18, 1.25 ister); AdonisJS ve Masonite de belgeledikleri tabanları (Node 24, Python 3.10) aynı şekilde taşır. Kurulan `composer.json`'ın gerektirdiğinin altında seçilen bir PHP sürümü reddedilmez, o tabana yükseltilir (Laravel 12, 8.2 ister); üstündeyse seçiminiz geçerlidir.
 

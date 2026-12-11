@@ -3498,6 +3498,8 @@ export default {
       angular: 'Angular',
       typo3: 'TYPO3',
       goravel: 'Goravel',
+      laravelgo: 'Laravel (Go)',
+      laravelrust: 'Laravel (Rust)',
       masonite: 'Masonite',
       adonisjs: 'AdonisJS',
       loco: 'Loco',
@@ -3514,7 +3516,8 @@ export default {
       cms: 'CMS & e-ticaret',
       python: 'Python',
       go: 'Go',
-      other: 'Ruby & Rust',
+      ruby: 'Ruby',
+      rust: 'Rust',
     },
     detectedHint:
       'Çalışma ortamı, web sunucusu ve doküman kökü kurucunun yazdığı dosyalardan belirlenir — Laravel public/ üzerinden, WordPress proje kökünden servis eder. Sonrasında proje ayarlarından değiştirilebilir.',

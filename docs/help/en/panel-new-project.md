@@ -44,7 +44,7 @@ Your application has to bind to `0.0.0.0`. Traefik cannot reach a server listeni
 
 ## Framework template
 
-Templates are grouped by runtime: PHP, JavaScript, CMS and e-commerce, Python, Go, Ruby and Rust. The group heading is the runtime the choice implies — picking Nuxt is picking Node.
+Templates are grouped by runtime: PHP, JavaScript, CMS and e-commerce, Python, Go, Ruby, Rust. The group heading is the runtime the choice implies — picking Nuxt is picking Node.
 
 The process:
 
@@ -57,6 +57,8 @@ This is why the runtime fields are hidden once a template is chosen: they have n
 The first run downloads the installer image. Give it a few minutes.
 
 Every template installs the framework's **newest release**. The Go templates (Goravel, Gin, Echo) resolve it with `go mod tidy` at creation, so `go.mod` and `go.sum` land on your disk already pinned, the way `composer.lock` does for a PHP template.
+
+**Laravel (Go)** and **Laravel (Rust)** start from Laravel's own application skeletons — the same clone `laravel new --go` / `--rust` makes. The installer writes `.env` with a fresh `APP_KEY`, binds the server to `0.0.0.0:8080` so the proxy can reach it, and builds the frontend once. Sessions use the `cookie` driver and the cache the `memory` store, so the welcome page opens without a database; once you attach a PostgreSQL service, set `DATABASE_URL` and switch `SESSION_DRIVER` and `CACHE_STORE` back to `database` in `.env`. Laravel for Go needs Go 1.27 or newer and Laravel for Rust Rust 1.99 or newer.
 
 The runtime the project is put on is never below what that release asks for. A Go project is built on the higher of the workspace's default Go and the `go` directive in its `go.mod` (Goravel 1.18 asks for 1.25); AdonisJS and Masonite carry the floors they document (Node 24, Python 3.10) the same way. A PHP version chosen below what the installed `composer.json` requires is raised to that floor rather than refused (Laravel 12 asks for 8.2); above it, your choice stands.
 

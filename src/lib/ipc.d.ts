@@ -3337,7 +3337,7 @@ export interface StackvoApi {
   /**
    * The create half of P0-1 (detection/adoption shipped first). Runs the framework's own installer in a throwaway container — composer create-project, wp-cli, create-next-app — so nothing is installed on the host and only the bind-mounted project directory survives.
    */
-  projectScaffold(name: string, template: 'laravel' | 'symfony' | 'cakephp' | 'yii' | 'codeigniter' | 'laminas' | 'slim' | 'wordpress' | 'drupal' | 'prestashop' | 'statamic' | 'typo3' | 'tina' | 'nextjs' | 'nuxt' | 'vue' | 'react' | 'svelte' | 'astro' | 'nest' | 'angular' | 'django' | 'rails' | 'goravel' | 'masonite' | 'adonisjs' | 'loco' | 'gin' | 'echo' | 'flask' | 'fastapi' | 'sinatra' | 'rocket'): Promise<OperationId>;
+  projectScaffold(name: string, template: 'laravel' | 'symfony' | 'cakephp' | 'yii' | 'codeigniter' | 'laminas' | 'slim' | 'wordpress' | 'drupal' | 'prestashop' | 'statamic' | 'typo3' | 'tina' | 'nextjs' | 'nuxt' | 'vue' | 'react' | 'svelte' | 'astro' | 'nest' | 'angular' | 'django' | 'rails' | 'goravel' | 'laravelgo' | 'laravelrust' | 'masonite' | 'adonisjs' | 'loco' | 'gin' | 'echo' | 'flask' | 'fastapi' | 'sinatra' | 'rocket'): Promise<OperationId>;
   /**
    * The clone option is hidden without it. A webview cannot answer "is a program installed", and the answer has to survive an app launched from the Dock, which inherits launchd's PATH rather than a login shell's — the same class of fact that made $LANG useless for locale detection.
    */
