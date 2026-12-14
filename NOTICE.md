@@ -754,12 +754,12 @@ Counted from 607 Rust crates and 90 npm packages.
 | pinia | 4.1.0 | MIT |
 | pkg-types | 1.3.1 | MIT |
 | pkg-types | 2.3.2 | MIT |
-| postcss | 8.5.32 | MIT |
+| postcss | 8.5.34 | MIT |
 | quansync | 0.2.11 | MIT |
 | quansync | 1.0.0 | MIT |
 | readdirp | 5.1.1 | MIT |
 | scule | 1.3.0 | MIT |
-| source-map-js | 1.2.2 | BSD-3-Clause |
+| source-map-js | 1.3.0 | BSD-3-Clause |
 | tinyglobby | 0.2.17 | MIT |
 | ufo | 1.6.4 | MIT |
 | unplugin | 3.7.0 | MIT |
