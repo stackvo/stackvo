@@ -17,7 +17,7 @@ notice that is a superset beats four that differ and cannot be told apart.
 Build-time and test-only dependencies are excluded: their code is not in
 the binary.
 
-Counted from 607 Rust crates and 90 npm packages.
+Counted from 607 Rust crates and 89 npm packages.
 
 ## Summary
 
@@ -48,7 +48,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | ISC | 5 | 1 |
 | ISC AND (Apache-2.0 OR ISC) | 1 |  |
 | ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0) | 1 |  |
-| MIT | 139 | 78 |
+| MIT | 139 | 77 |
 | MIT OR Apache-2.0 | 283 | 6 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |  |
 | MIT OR Apache-2.0 OR Zlib | 3 |  |
@@ -61,7 +61,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | Unlicense/MIT | 2 |  |
 | Zlib | 2 |  |
 | Zlib OR Apache-2.0 OR MIT | 21 |  |
-| **Total** | **607** | **90** |
+| **Total** | **607** | **89** |
 
 ## Rust crates (607)
 
@@ -675,7 +675,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | zvariant_utils | 2.1.0 | MIT |
 | zvariant_utils | 3.5.0 | MIT |
 
-## npm packages (90)
+## npm packages (89)
 
 | Package | Version | Licence |
 | --- | --- | --- |
@@ -687,10 +687,10 @@ Counted from 607 Rust crates and 90 npm packages.
 | @babel/parser | 8.0.7 | MIT |
 | @babel/types | 7.29.14 | MIT |
 | @babel/types | 8.0.6 | MIT |
-| @intlify/core-base | 11.4.19 | MIT |
-| @intlify/devtools-types | 11.4.19 | MIT |
-| @intlify/message-compiler | 11.4.19 | MIT |
-| @intlify/shared | 11.4.19 | MIT |
+| @intlify/core-base | 11.5.2 | MIT |
+| @intlify/devtools-types | 11.5.2 | MIT |
+| @intlify/message-compiler | 11.5.2 | MIT |
+| @intlify/shared | 11.5.2 | MIT |
 | @jridgewell/gen-mapping | 0.3.13 | MIT |
 | @jridgewell/remapping | 2.3.5 | MIT |
 | @jridgewell/resolve-uri | 3.1.2 | MIT |
@@ -698,7 +698,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | @jridgewell/trace-mapping | 0.3.31 | MIT |
 | @material/material-color-utilities | 0.4.0 | Apache-2.0 |
 | @mdi/font | 7.4.47 | Apache-2.0 |
-| @rolldown/pluginutils | 1.0.1 | MIT |
+| @rolldown/pluginutils | 1.1.2 | MIT |
 | @tauri-apps/api | 2.11.1 | Apache-2.0 OR MIT |
 | @tauri-apps/plugin-autostart | 2.5.1 | MIT OR Apache-2.0 |
 | @tauri-apps/plugin-dialog | 2.7.3 | MIT OR Apache-2.0 |
@@ -708,19 +708,19 @@ Counted from 607 Rust crates and 90 npm packages.
 | @tauri-apps/plugin-updater | 2.11.0 | MIT OR Apache-2.0 |
 | @types/estree | 1.0.9 | MIT |
 | @vue-macros/common | 3.1.4 | MIT |
-| @vue/compiler-core | 3.5.45 | MIT |
-| @vue/compiler-dom | 3.5.45 | MIT |
-| @vue/compiler-sfc | 3.5.45 | MIT |
-| @vue/compiler-ssr | 3.5.45 | MIT |
+| @vue/compiler-core | 3.5.48 | MIT |
+| @vue/compiler-dom | 3.5.48 | MIT |
+| @vue/compiler-sfc | 3.5.48 | MIT |
+| @vue/compiler-ssr | 3.5.48 | MIT |
 | @vue/devtools-api | 6.6.4 | MIT |
 | @vue/devtools-api | 8.2.1 | MIT |
 | @vue/devtools-kit | 8.2.1 | MIT |
 | @vue/devtools-shared | 8.2.1 | MIT |
-| @vue/reactivity | 3.5.45 | MIT |
-| @vue/runtime-core | 3.5.45 | MIT |
-| @vue/runtime-dom | 3.5.45 | MIT |
-| @vue/server-renderer | 3.5.45 | MIT |
-| @vue/shared | 3.5.45 | MIT |
+| @vue/reactivity | 3.5.48 | MIT |
+| @vue/runtime-core | 3.5.48 | MIT |
+| @vue/runtime-dom | 3.5.48 | MIT |
+| @vue/server-renderer | 3.5.48 | MIT |
+| @vue/shared | 3.5.48 | MIT |
 | @xterm/addon-fit | 0.11.0 | MIT |
 | @xterm/xterm | 6.0.0 | MIT |
 | acorn | 8.17.0 | MIT |
@@ -731,7 +731,7 @@ Counted from 607 Rust crates and 90 npm packages.
 | chokidar | 6.0.0 | MIT |
 | confbox | 0.1.8 | MIT |
 | confbox | 0.3.2 | MIT |
-| csstype | 3.2.3 | MIT |
+| csstype | 3.2.4 | MIT |
 | entities | 7.0.1 | BSD-2-Clause |
 | estree-walker | 2.0.2 | MIT |
 | estree-walker | 3.0.3 | MIT |
@@ -744,14 +744,13 @@ Counted from 607 Rust crates and 90 npm packages.
 | magic-string | 1.4.5 | MIT |
 | magic-string-ast | 1.0.3 | MIT |
 | mlly | 1.8.2 | MIT |
-| muggle-string | 0.4.1 | MIT |
 | nanoid | 3.3.20 | MIT |
-| nostics | 1.3.0 | MIT |
+| nostics | 1.4.0 | MIT |
 | pathe | 2.0.3 | MIT |
 | perfect-debounce | 2.1.0 | MIT |
 | picocolors | 1.1.1 | ISC |
 | picomatch | 4.0.7 | MIT |
-| pinia | 4.1.0 | MIT |
+| pinia | 4.1.1 | MIT |
 | pkg-types | 1.3.1 | MIT |
 | pkg-types | 2.3.2 | MIT |
 | postcss | 8.5.32 | MIT |
@@ -759,15 +758,15 @@ Counted from 607 Rust crates and 90 npm packages.
 | quansync | 1.0.0 | MIT |
 | readdirp | 5.1.1 | MIT |
 | scule | 1.3.0 | MIT |
-| source-map-js | 1.2.2 | BSD-3-Clause |
+| source-map-js | 1.3.0 | BSD-3-Clause |
 | tinyglobby | 0.2.17 | MIT |
 | ufo | 1.6.4 | MIT |
 | unplugin | 3.7.0 | MIT |
 | unplugin-utils | 0.3.2 | MIT |
-| vue | 3.5.45 | MIT |
-| vue-i18n | 11.4.19 | MIT |
-| vue-router | 5.5.1 | MIT |
-| vuetify | 3.13.7 | MIT |
+| vue | 3.5.48 | MIT |
+| vue-i18n | 11.5.2 | MIT |
+| vue-router | 5.7.6 | MIT |
+| vuetify | 3.13.8 | MIT |
 | webpack-virtual-modules | 0.6.2 | MIT |
 
 ## Copyright holders
@@ -979,7 +978,6 @@ be carried.
 - Copyright (c) 2022 zzzgydi
 - Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
 - Copyright (c) 2022-PRESENT Kevin Deng
-- Copyright (c) 2022-present Johnson Chu
 - Copyright (c) 2023 4lDO2
 - Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 - Copyright (c) 2023 Jacob Pratt et al.
